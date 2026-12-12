@@ -3,14 +3,14 @@ import express, { Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type, Schema } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type, Schema } from '@google/genai';
 import type { DatasetProfilePayload } from './src/types/analytics';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const MODEL_NAME = 'gemini-2.5-flash';
+const MODEL_NAME = 'gemini-4-hydrogen';
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -31,302 +31,193 @@ const ADVISORY_RESPONSE_SCHEMA: Schema = {
   type: Type.OBJECT,
   properties: {
     datasetSummary: {
-      type: Type.OBJECT,
-      properties: {
-        inferredDomain: {
-          type: Type.STRING,
-          description: 'Short, friendly domain label inferred from the dataset columns (e.g., "Customer Retention & Subscriptions", "Weekly Retail Sales").',
-        },
-        executiveOverview: {
-          type: Type.STRING,
-          description: '2-3 plain-English sentences explaining what this spreadsheet captures and the biggest opportunity inside it.',
-        },
-        structuralHighlights: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
-          description: '3 to 4 crisp takeaways referencing exact column names, row counts, or trends.',
-        },
-      },
-      required: ['inferredDomain', 'executiveOverview', 'structuralHighlights'],
+      type: Type.STRING,
+      description: 'A 2-sentence plain-English overview of what this dataset represents and its primary analytical opportunity.',
     },
-    dataCleanupPlan: {
-      type: Type.OBJECT,
-      properties: {
-        overallAssessment: {
-          type: Type.STRING,
-          description: '1-2 friendly sentences summarizing how clean the spreadsheet is and what needs fixing before modeling.',
-        },
-        issuesFoundSummary: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
-          description: '3 to 5 clear, scannable bullet points naming specific missing values, duplicate rows, outliers, or formatting issues with exact column names and numbers.',
-        },
-        simpleFixStepsSummary: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
-          description: '3 to 5 corresponding plain-English action steps explaining exactly how to clean each issue without heavy jargon.',
-        },
-        detailedItems: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              columnOrScope: {
-                type: Type.STRING,
-                description: 'Exact column name(s) from the dataset or "Entire Spreadsheet".',
-              },
-              issueType: {
-                type: Type.STRING,
-                description: 'Short label like Missing Values, Duplicate Rows, Unusual Outliers, Category Encoding, Date Extraction, or ID Column.',
-              },
-              severity: {
-                type: Type.STRING,
-                enum: ['High', 'Medium', 'Low'],
-              },
-              plainEnglishIssue: {
-                type: Type.STRING,
-                description: 'Clear explanation citing exact percentages, min/max/skewness, or duplicate counts.',
-              },
-              simpleFixStep: {
-                type: Type.STRING,
-                description: 'Concrete, easy-to-follow cleanup recommendation.',
-              },
-            },
-            required: ['columnOrScope', 'issueType', 'severity', 'plainEnglishIssue', 'simpleFixStep'],
+    dataQuality: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          issue: {
+            type: Type.STRING,
+            description: 'Plain-English description of a specific data quality issue found in the dataset (missing values, duplicates, outliers, ID columns, formatting, etc.).',
           },
-          description: '5 to 7 column-level cleanup items grounded in the metadata.',
+          affectedColumns: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: 'Exact column names affected (or ["All Columns"] for duplicate rows).',
+          },
+          severity: {
+            type: Type.STRING,
+            enum: ['High', 'Medium', 'Low'],
+          },
+          fixStep: {
+            type: Type.STRING,
+            description: 'Simple, actionable step to clean or prepare the affected columns.',
+          },
         },
+        required: ['issue', 'affectedColumns', 'severity', 'fixStep'],
       },
-      required: ['overallAssessment', 'issuesFoundSummary', 'simpleFixStepsSummary', 'detailedItems'],
+      description: '4 to 7 concrete data quality issues and simple fix steps tailored to the exact columns.',
     },
     analyticalObjectives: {
       type: Type.ARRAY,
       items: {
         type: Type.OBJECT,
         properties: {
-          id: { type: Type.STRING },
-          title: {
+          goalTitle: {
             type: Type.STRING,
-            description: 'Friendly, clear business goal title (e.g., "Predict Which Customers Are Likely to Cancel").',
+            description: 'Clear business-friendly goal title.',
           },
           problemType: {
             type: Type.STRING,
-            description: 'ML task type (e.g., Binary Classification, Revenue Forecasting, Regression, Customer Segmentation, Anomaly Detection).',
-          },
-          plainEnglishGoal: {
-            type: Type.STRING,
-            description: '1-2 jargon-free sentences explaining what a business manager gains from this goal.',
-          },
-          businessQuestion: {
-            type: Type.STRING,
-            description: 'Specific question this model answers.',
+            description: 'ML task type (e.g., Binary Classification, Regression, Time-Series Forecasting, Customer Segmentation, Anomaly Detection).',
           },
           targetVariable: {
             type: Type.STRING,
-            description: 'Exact column name to predict (or "Unsupervised — Group Similar Records" if no single target column).',
+            description: 'Exact column name to predict, or "Unsupervised (No Single Target)" for clustering/anomaly detection.',
           },
-          inputFeatures: {
+          inputVariables: {
             type: Type.ARRAY,
             items: { type: Type.STRING },
-            description: 'Exact predictor column names from the dataset to use as inputs (excluding IDs and target).',
+            description: 'Exact predictor column names from the dataset to use as inputs.',
           },
-          evaluationMetrics: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: '2 to 3 recommended accuracy/evaluation metrics (e.g., PR-AUC, F1-Score, RMSE, MAE).',
+          businessQuestion: {
+            type: Type.STRING,
+            description: 'Plain-English business question answered by this objective.',
+          },
+        },
+        required: ['goalTitle', 'problemType', 'targetVariable', 'inputVariables', 'businessQuestion'],
+      },
+      description: '3 to 4 practical analytical objectives tailored strictly to this dataset.',
+    },
+    algorithmRecommendations: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          objectiveTitle: {
+            type: Type.STRING,
+            description: 'Matches the goalTitle from analyticalObjectives.',
           },
           rankedAlgorithms: {
             type: Type.ARRAY,
             items: {
               type: Type.OBJECT,
               properties: {
-                rank: { type: Type.INTEGER },
-                name: {
+                rank: {
+                  type: Type.INTEGER,
+                  description: 'Rank position: 1, 2, or 3.',
+                },
+                algorithmName: {
                   type: Type.STRING,
-                  description: 'Specific ML algorithm (e.g., LightGBM, CatBoost, XGBoost, Logistic Regression, Random Forest, Prophet, SARIMAX, Isolation Forest, K-Prototypes, HDBSCAN, Ridge Regression, Cox Proportional Hazards).',
+                  description: 'Specific algorithm name (e.g., LightGBM, CatBoost, XGBoost, Logistic Regression, Random Forest, Prophet, Isolation Forest, K-Prototypes, Ridge Regression, HDBSCAN).',
                 },
-                family: { type: Type.STRING },
-                bestForSummary: {
+                whyItFits: {
                   type: Type.STRING,
-                  description: 'Short plain-English phrase describing why it fits (e.g., "Great with mixed numbers, categories, and missing values").',
+                  description: 'Clear explanation tied to dataset row count, column types, missingness, and skewness.',
                 },
-                plainEnglishWhy: {
+                pros: {
                   type: Type.STRING,
-                  description: '2-3 approachable sentences for business managers explaining why this model fits this dataset.',
+                  description: 'Concise summary of key strengths for this dataset.',
                 },
-                technicalJustification: {
+                cons: {
                   type: Type.STRING,
-                  description: 'Rigorous justification for analysts referencing row count, feature types, skewness, outliers, and missingness.',
-                },
-                strengths: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                },
-                tradeoffs: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                },
-                implementationNotes: {
-                  type: Type.STRING,
-                  description: 'Practical setup tip (validation split, encoding, or class weighting).',
+                  description: 'Concise summary of tradeoffs or limitations.',
                 },
               },
-              required: [
-                'rank',
-                'name',
-                'family',
-                'bestForSummary',
-                'plainEnglishWhy',
-                'technicalJustification',
-                'strengths',
-                'tradeoffs',
-                'implementationNotes',
-              ],
+              required: ['rank', 'algorithmName', 'whyItFits', 'pros', 'cons'],
             },
             description: 'Exactly 3 ranked algorithms ordered 1, 2, 3.',
           },
         },
-        required: [
-          'id',
-          'title',
-          'problemType',
-          'plainEnglishGoal',
-          'businessQuestion',
-          'targetVariable',
-          'inputFeatures',
-          'evaluationMetrics',
-          'rankedAlgorithms',
-        ],
+        required: ['objectiveTitle', 'rankedAlgorithms'],
       },
-      description: '3 to 4 realistic analytical objectives tailored strictly to the dataset.',
+      description: 'One entry matching each analytical objective in order.',
     },
     statisticalTechniques: {
       type: Type.ARRAY,
       items: {
         type: Type.OBJECT,
         properties: {
-          techniqueName: { type: Type.STRING },
-          category: { type: Type.STRING },
-          applicableColumns: {
+          techniqueName: {
+            type: Type.STRING,
+            description: 'Specific statistical test, correlation, or exploratory check (e.g., Mann-Whitney U Test, Chi-Square Test, Spearman Correlation, STL Decomposition, VIF Check).',
+          },
+          columnsToAnalyze: {
             type: Type.ARRAY,
             items: { type: Type.STRING },
+            description: 'Exact column names to analyze.',
           },
-          plainEnglishPurpose: {
+          insightGained: {
             type: Type.STRING,
-            description: 'Plain-English explanation of what question this check answers for a manager.',
-          },
-          analystDetails: {
-            type: Type.STRING,
-            description: 'Technical justification referencing distributions, skewness, or variable types.',
-          },
-          interpretationGuide: {
-            type: Type.STRING,
-            description: 'How to read the result and act on it.',
+            description: 'Plain-English explanation of what useful insight this check reveals.',
           },
         },
-        required: [
-          'techniqueName',
-          'category',
-          'applicableColumns',
-          'plainEnglishPurpose',
-          'analystDetails',
-          'interpretationGuide',
-        ],
+        required: ['techniqueName', 'columnsToAnalyze', 'insightGained'],
       },
-      description: '4 to 5 statistical and exploratory checks tailored to these exact columns.',
+      description: '4 to 5 statistical and exploratory techniques tailored to the columns.',
     },
-    businessImpactAndLimitations: {
+    businessImpactAndRisks: {
       type: Type.OBJECT,
       properties: {
-        realWorldApplications: {
+        applications: {
           type: Type.ARRAY,
           items: { type: Type.STRING },
-          description: '3 to 4 practical real-world ways a team can put these predictions to work.',
+          description: '3 to 4 practical real-world business applications.',
         },
-        expectedKpis: {
+        expectedOutcomes: {
           type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              metricName: { type: Type.STRING },
-              targetDirection: { type: Type.STRING },
-              measurementApproach: { type: Type.STRING },
-            },
-            required: ['metricName', 'targetDirection', 'measurementApproach'],
-          },
-          description: '3 to 4 expected KPIs.',
+          items: { type: Type.STRING },
+          description: '3 to 4 expected KPIs or measurable outcomes.',
         },
         limitationsAndRisks: {
           type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              riskTitle: { type: Type.STRING },
-              severity: { type: Type.STRING, enum: ['High', 'Medium', 'Low'] },
-              description: { type: Type.STRING },
-              mitigation: { type: Type.STRING },
-            },
-            required: ['riskTitle', 'severity', 'description', 'mitigation'],
-          },
-          description: '3 to 4 realistic risks (such as data leakage, small sample size, or class imbalance) grounded in this dataset.',
+          items: { type: Type.STRING },
+          description: '3 to 4 key limitations or risks (e.g., data leakage, class imbalance, small sample size) specific to this dataset.',
         },
       },
-      required: ['realWorldApplications', 'expectedKpis', 'limitationsAndRisks'],
+      required: ['applications', 'expectedOutcomes', 'limitationsAndRisks'],
     },
   },
   required: [
     'datasetSummary',
-    'dataCleanupPlan',
+    'dataQuality',
     'analyticalObjectives',
+    'algorithmRecommendations',
     'statisticalTechniques',
-    'businessImpactAndLimitations',
+    'businessImpactAndRisks',
   ],
 };
 
 function buildPromptFromProfile(payload: DatasetProfilePayload): string {
-  const columnSummary = payload.columns.map((col) => {
-    const base: Record<string, unknown> = {
-      name: col.name,
-      inferredType: col.inferredType,
-      missingCount: col.missingCount,
-      missingPct: col.missingPct,
-      uniqueCount: col.uniqueCount,
-      uniquePct: col.uniquePct,
-      sampleValues: col.sampleValues,
-    };
-    if (col.numericStats) base.numericStats = col.numericStats;
-    if (col.topCategories) base.topCategories = col.topCategories;
-    if (col.dateStats) base.dateStats = col.dateStats;
-    if (col.textStats) base.textStats = col.textStats;
-    return base;
-  });
-
   const compactMetadata = {
     fileName: payload.fileName,
     totalRows: payload.totalRows,
     totalColumns: payload.totalColumns,
     duplicateRowCount: payload.duplicateRowCount,
-    completenessPct: payload.completenessPct,
     dataHealthScore: payload.dataHealthScore,
-    columns: columnSummary,
-    top10SampleRows: payload.sampleRows.slice(0, 10),
+    columns: payload.columns,
+    first10SampleRows: payload.sampleRows.slice(0, 10),
   };
 
   const focusDirective = payload.customFocus
-    ? `\nStakeholder Focus Request: "${payload.customFocus}". Tailor the goals, cleanup priorities, and model choices around this objective while still giving complete coverage.\n`
+    ? `\nStakeholder Focus: "${payload.customFocus}". Tailor goals, models, and checks around this priority.\n`
     : '';
 
-  return `Analyze this profiled dataset metadata and generate a clear, actionable Data Analytics Advisory Report accessible to both non-technical business managers (plain-English clarity) and data analysts (rigorous statistical/ML detail).
+  return `Analyze this compact dataset profile and produce a structured, plain-English yet technically accurate Data Analytics Advisory Report.
 ${focusDirective}
-DATASET METADATA (JSON):
-${JSON.stringify(compactMetadata, null, 2)}
+DATASET PROFILE (JSON):
+${JSON.stringify(compactMetadata)}
 
-REQUIREMENTS:
-1. Only reference exact column names present in the schema above. Never invent columns or generic filler.
-2. Data Cleanup & Prep: Clearly separate "issuesFoundSummary" (citing real missingness %, duplicates, outliers, or skewness) and "simpleFixStepsSummary" (clear plain-English steps), plus column-level "detailedItems".
-3. Business Goals & Variables: Identify 3 to 4 practical objectives grounded in these columns. Clearly specify the exact target column ("targetVariable") and input predictors ("inputFeatures").
-4. Best ML Models (Ranked): For every objective, rank exactly 3 algorithms (Rank 1, 2, 3) from across the full ML landscape (tree-based, linear, neural, clustering, time-series, anomaly detection, survival, etc.). Explain Rank 1 clearly in plain English AND give technical justification referencing ${payload.totalRows} rows, column types, missingness, and skewness.
-5. Statistical Checks & Business Impact: Recommend tailored exploratory/hypothesis checks, practical business workflows, KPIs, and realistic risks (data leakage, small sample size, class imbalance) tied to these exact columns.`;
+RULES:
+- Reference ONLY exact column names from the profile above.
+- Keep datasetSummary to 2 clear plain-English sentences.
+- Provide 4-7 concrete dataQuality issues with exact affectedColumns, severity, and simple fixStep.
+- Provide 3-4 analyticalObjectives with exact targetVariable and inputVariables.
+- Provide matching algorithmRecommendations for every objective with rank 1, 2, and 3 algorithms tailored to ${payload.totalRows} rows and these column types.
+- Provide 4-5 statisticalTechniques and clear businessImpactAndRisks grounded in this dataset.`;
 }
 
 async function sleep(ms: number) {
@@ -361,7 +252,7 @@ function classifyGeminiError(error: unknown): { status: number; message: string 
     return {
       status: 429,
       message:
-        'Gemini API rate limit reached. Please wait a moment and click Retry Analysis.',
+        'Gemini API rate limit reached. Please wait a moment and click Retry AI Analysis.',
     };
   }
 
@@ -375,7 +266,7 @@ function classifyGeminiError(error: unknown): { status: number; message: string 
   return {
     status: 502,
     message:
-      'Unable to complete AI analysis right now. Please click Retry Analysis.',
+      'Unable to complete AI analysis right now. Please click Retry AI Analysis.',
   };
 }
 
@@ -383,7 +274,7 @@ async function generateAdvisoryWithRetry(payload: DatasetProfilePayload) {
   const ai = getGeminiClient();
   const prompt = buildPromptFromProfile(payload);
   const systemInstruction =
-    'You are a friendly yet rigorous Principal Data Scientist advising both business managers and data analysts. Always speak clearly without unnecessary jargon in plain-English fields, while providing exact column-grounded rigor in technical fields.';
+    'You are a Principal Data Scientist advising both business managers and data analysts. Return strictly grounded, plain-English recommendations tailored to the exact columns and stats provided.';
 
   const maxAttempts = 3;
   let lastError: unknown;
@@ -397,6 +288,9 @@ async function generateAdvisoryWithRetry(payload: DatasetProfilePayload) {
           systemInstruction,
           responseMimeType: 'application/json',
           responseSchema: ADVISORY_RESPONSE_SCHEMA,
+          thinkingConfig: {
+            thinkingLevel: ThinkingLevel.LOW,
+          },
         },
       });
 
@@ -424,7 +318,7 @@ async function generateAdvisoryWithRetry(payload: DatasetProfilePayload) {
         throw err;
       }
 
-      await sleep(750 * Math.pow(2, attempt - 1));
+      await sleep(700 * Math.pow(2, attempt - 1));
     }
   }
 
@@ -433,7 +327,7 @@ async function generateAdvisoryWithRetry(payload: DatasetProfilePayload) {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok' });

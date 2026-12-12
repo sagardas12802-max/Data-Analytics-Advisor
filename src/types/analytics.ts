@@ -66,93 +66,78 @@ export interface DatasetProfile {
   parsedAt: string;
 }
 
+export interface CompactColumnProfile {
+  name: string;
+  type: InferredDataType;
+  missingPct: number;
+  uniqueCount: number;
+  min?: number;
+  max?: number;
+  mean?: number;
+  outlierCount?: number;
+  dateRange?: string;
+}
+
 export interface DatasetProfilePayload {
   fileName: string;
   totalRows: number;
   totalColumns: number;
   duplicateRowCount: number;
-  completenessPct: number;
   dataHealthScore: number;
-  columns: ColumnProfile[];
+  columns: CompactColumnProfile[];
   sampleRows: Record<string, string>[];
   customFocus?: string;
 }
 
 export type SeverityLevel = 'High' | 'Medium' | 'Low';
 
-export interface DataCleanupIssue {
-  columnOrScope: string;
-  issueType: string;
+export interface DataQualityIssue {
+  issue: string;
+  affectedColumns: string[];
   severity: SeverityLevel;
-  plainEnglishIssue: string;
-  simpleFixStep: string;
-}
-
-export interface RankedAlgorithm {
-  rank: number;
-  name: string;
-  family: string;
-  bestForSummary: string;
-  plainEnglishWhy: string;
-  technicalJustification: string;
-  strengths: string[];
-  tradeoffs: string[];
-  implementationNotes: string;
+  fixStep: string;
 }
 
 export interface AnalyticalObjective {
-  id: string;
-  title: string;
+  goalTitle: string;
   problemType: string;
-  plainEnglishGoal: string;
-  businessQuestion: string;
   targetVariable: string;
-  inputFeatures: string[];
-  evaluationMetrics: string[];
-  rankedAlgorithms: RankedAlgorithm[];
+  inputVariables: string[];
+  businessQuestion: string;
+}
+
+export interface RankedAlgorithmItem {
+  rank: 1 | 2 | 3;
+  algorithmName: string;
+  whyItFits: string;
+  pros: string;
+  cons: string;
+}
+
+export interface ObjectiveAlgorithms {
+  objectiveTitle: string;
+  rankedAlgorithms: RankedAlgorithmItem[];
 }
 
 export interface StatisticalTechnique {
   techniqueName: string;
-  category: string;
-  applicableColumns: string[];
-  plainEnglishPurpose: string;
-  analystDetails: string;
-  interpretationGuide: string;
+  columnsToAnalyze: string[];
+  insightGained: string;
 }
 
-export interface ExpectedKpi {
-  metricName: string;
-  targetDirection: string;
-  measurementApproach: string;
-}
-
-export interface RiskLimitation {
-  riskTitle: string;
-  severity: SeverityLevel;
-  description: string;
-  mitigation: string;
+export interface BusinessImpactAndRisks {
+  applications: string[];
+  expectedOutcomes: string[];
+  limitationsAndRisks: string[];
 }
 
 export interface AdvisoryReport {
-  datasetSummary: {
-    inferredDomain: string;
-    executiveOverview: string;
-    structuralHighlights: string[];
-  };
-  dataCleanupPlan: {
-    overallAssessment: string;
-    issuesFoundSummary: string[];
-    simpleFixStepsSummary: string[];
-    detailedItems: DataCleanupIssue[];
-  };
+  datasetSummary: string;
+  dataQuality: DataQualityIssue[];
   analyticalObjectives: AnalyticalObjective[];
+  algorithmRecommendations: ObjectiveAlgorithms[];
   statisticalTechniques: StatisticalTechnique[];
-  businessImpactAndLimitations: {
-    realWorldApplications: string[];
-    expectedKpis: ExpectedKpi[];
-    limitationsAndRisks: RiskLimitation[];
-  };
+  businessImpactAndRisks: BusinessImpactAndRisks;
   generatedAt: string;
   modelUsed: string;
 }

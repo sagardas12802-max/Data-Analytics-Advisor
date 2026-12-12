@@ -22,9 +22,6 @@ export function buildMarkdownReport(
   lines.push(`# AI-Powered Data Analytics Advisory Report`);
   lines.push(`**Dataset:** \`${profile.fileName}\`  `);
   lines.push(`**Generated:** ${generatedDate}  `);
-  if (report?.datasetSummary?.inferredDomain) {
-    lines.push(`**Domain:** ${report.datasetSummary.inferredDomain}  `);
-  }
   lines.push('');
 
   lines.push(`## 1. Data Health Summary`);
@@ -72,76 +69,64 @@ export function buildMarkdownReport(
   }
 
   lines.push(`## 2. Executive Overview`);
-  lines.push(report.datasetSummary.executiveOverview);
-  lines.push('');
-  for (const highlight of report.datasetSummary.structuralHighlights) {
-    lines.push(`- ${highlight}`);
-  }
+  lines.push(report.datasetSummary);
   lines.push('');
 
   lines.push(`## 3. Data Cleanup & Prep`);
-  lines.push(report.dataCleanupPlan.overallAssessment);
-  lines.push('');
-  lines.push(`### Issues Found`);
-  for (const issue of report.dataCleanupPlan.issuesFoundSummary) {
-    lines.push(`- ${issue}`);
-  }
-  lines.push('');
-  lines.push(`### Simple Fix Steps`);
-  for (const step of report.dataCleanupPlan.simpleFixStepsSummary) {
-    lines.push(`- ${step}`);
+  for (const item of report.dataQuality) {
+    lines.push(
+      `- **[${item.severity}] (${item.affectedColumns.join(', ')}):** ${item.issue} — *Fix:* ${item.fixStep}`
+    );
   }
   lines.push('');
 
   lines.push(`## 4. Business Goals & Ranked ML Models`);
   for (let i = 0; i < report.analyticalObjectives.length; i++) {
     const obj = report.analyticalObjectives[i];
-    lines.push(`### Goal ${i + 1}: ${obj.title} (${obj.problemType})`);
-    lines.push(obj.plainEnglishGoal);
+    const rec = report.algorithmRecommendations[i];
+    lines.push(`### Goal ${i + 1}: ${obj.goalTitle} (${obj.problemType})`);
+    lines.push(`- **Business Question:** ${obj.businessQuestion}`);
     lines.push(`- **What to Predict (Target):** \`${obj.targetVariable}\``);
     lines.push(
-      `- **Key Factors to Use (Inputs):** ${obj.inputFeatures.map((f) => `\`${f}\``).join(', ')}`
+      `- **Key Factors to Use (Inputs):** ${obj.inputVariables.map((f) => `\`${f}\``).join(', ')}`
     );
-    lines.push(`- **Evaluation Metrics:** ${obj.evaluationMetrics.join(', ')}`);
     lines.push('');
 
-    const sortedAlgos = [...obj.rankedAlgorithms].sort((a, b) => a.rank - b.rank);
-    for (const algo of sortedAlgos) {
-      lines.push(`#### #${algo.rank}${algo.rank === 1 ? ' Best Fit' : ''}: ${algo.name} (${algo.family})`);
-      lines.push(`*${algo.bestForSummary}*`);
-      lines.push('');
-      lines.push(algo.plainEnglishWhy);
-      lines.push(`- **Analyst Notes:** ${algo.technicalJustification}`);
-      lines.push(`- **Implementation:** ${algo.implementationNotes}`);
-      lines.push('');
+    if (rec) {
+      const sortedAlgos = [...rec.rankedAlgorithms].sort((a, b) => a.rank - b.rank);
+      for (const algo of sortedAlgos) {
+        lines.push(`#### #${algo.rank}${algo.rank === 1 ? ' Best Choice' : ''}: ${algo.algorithmName}`);
+        lines.push(algo.whyItFits);
+        lines.push(`- **Pros:** ${algo.pros}`);
+        lines.push(`- **Cons:** ${algo.cons}`);
+        lines.push('');
+      }
     }
   }
 
   lines.push(`## 5. Statistical Checks & Impact`);
   for (const tech of report.statisticalTechniques) {
-    lines.push(`### ${tech.techniqueName} (${tech.category})`);
-    lines.push(`- **Columns:** ${tech.applicableColumns.map((c) => `\`${c}\``).join(', ')}`);
-    lines.push(`- **Why It Matters:** ${tech.plainEnglishPurpose}`);
-    lines.push(`- **Analyst Details:** ${tech.analystDetails}`);
-    lines.push(`- **How to Read It:** ${tech.interpretationGuide}`);
+    lines.push(`### ${tech.techniqueName}`);
+    lines.push(`- **Columns:** ${tech.columnsToAnalyze.map((c) => `\`${c}\``).join(', ')}`);
+    lines.push(`- **Insight Gained:** ${tech.insightGained}`);
     lines.push('');
   }
 
   lines.push(`### Real-World Applications`);
-  for (const app of report.businessImpactAndLimitations.realWorldApplications) {
+  for (const app of report.businessImpactAndRisks.applications) {
     lines.push(`- ${app}`);
   }
   lines.push('');
 
-  lines.push(`### Expected KPIs`);
-  for (const kpi of report.businessImpactAndLimitations.expectedKpis) {
-    lines.push(`- **${kpi.metricName}:** ${kpi.targetDirection} (${kpi.measurementApproach})`);
+  lines.push(`### Expected Outcomes`);
+  for (const outcome of report.businessImpactAndRisks.expectedOutcomes) {
+    lines.push(`- ${outcome}`);
   }
   lines.push('');
 
-  lines.push(`### Key Limitations & Risks`);
-  for (const risk of report.businessImpactAndLimitations.limitationsAndRisks) {
-    lines.push(`- **[${risk.severity}] ${risk.riskTitle}:** ${risk.description} *Mitigation:* ${risk.mitigation}`);
+  lines.push(`### Limitations & Risks`);
+  for (const risk of report.businessImpactAndRisks.limitationsAndRisks) {
+    lines.push(`- ${risk}`);
   }
 
   return lines.join('\n');
@@ -204,41 +189,38 @@ export function downloadHtmlReport(
     ? `
     <section>
       <h2>2. Executive Overview</h2>
-      <p class="meta">Domain: ${escapeHtml(report.datasetSummary.inferredDomain)}</p>
-      <p>${escapeHtml(report.datasetSummary.executiveOverview)}</p>
-      <ul>${report.datasetSummary.structuralHighlights.map((h) => `<li>${escapeHtml(h)}</li>`).join('')}</ul>
+      <p>${escapeHtml(report.datasetSummary)}</p>
     </section>
 
     <section>
       <h2>3. Data Cleanup &amp; Prep</h2>
-      <p>${escapeHtml(report.dataCleanupPlan.overallAssessment)}</p>
-      <div class="split">
-        <div class="block">
-          <h3>Issues Found</h3>
-          <ul>${report.dataCleanupPlan.issuesFoundSummary.map((i) => `<li>${escapeHtml(i)}</li>`).join('')}</ul>
-        </div>
-        <div class="block">
-          <h3>Simple Fix Steps</h3>
-          <ul>${report.dataCleanupPlan.simpleFixStepsSummary.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ul>
-        </div>
-      </div>
+      ${report.dataQuality
+        .map(
+          (item) => `<div class="block">
+        <div class="block-head"><strong>[${escapeHtml(item.severity)}]</strong> ${item.affectedColumns.map((c) => `<code>${escapeHtml(c)}</code>`).join(', ')}</div>
+        <p><strong>Issue:</strong> ${escapeHtml(item.issue)}</p>
+        <p><strong>Fix:</strong> ${escapeHtml(item.fixStep)}</p>
+      </div>`
+        )
+        .join('')}
     </section>
 
     <section>
       <h2>4. Business Goals &amp; Ranked ML Models</h2>
       ${report.analyticalObjectives
         .map((obj, idx) => {
-          const sorted = [...obj.rankedAlgorithms].sort((a, b) => a.rank - b.rank);
+          const rec = report.algorithmRecommendations[idx];
+          const sorted = rec ? [...rec.rankedAlgorithms].sort((a, b) => a.rank - b.rank) : [];
           return `<div class="objective">
-            <h3>Goal ${idx + 1}: ${escapeHtml(obj.title)} (${escapeHtml(obj.problemType)})</h3>
-            <p>${escapeHtml(obj.plainEnglishGoal)}</p>
-            <p class="meta">What to Predict (Target): <code>${escapeHtml(obj.targetVariable)}</code> · Key Factors (Inputs): ${obj.inputFeatures.map((f) => `<code>${escapeHtml(f)}</code>`).join(', ')}</p>
+            <h3>Goal ${idx + 1}: ${escapeHtml(obj.goalTitle)} (${escapeHtml(obj.problemType)})</h3>
+            <p>${escapeHtml(obj.businessQuestion)}</p>
+            <p class="meta">Target: <code>${escapeHtml(obj.targetVariable)}</code> · Key Factors: ${obj.inputVariables.map((f) => `<code>${escapeHtml(f)}</code>`).join(', ')}</p>
             ${sorted
               .map(
                 (algo) => `<div class="algo ${algo.rank === 1 ? 'rank1' : ''}">
-                <div class="block-head"><strong>#${algo.rank}${algo.rank === 1 ? ' Best Fit' : ''}: ${escapeHtml(algo.name)}</strong> · ${escapeHtml(algo.family)}</div>
-                <p>${escapeHtml(algo.plainEnglishWhy)}</p>
-                <p class="meta">${escapeHtml(algo.technicalJustification)}</p>
+                <div class="block-head"><strong>#${algo.rank}${algo.rank === 1 ? ' Best Choice' : ''}: ${escapeHtml(algo.algorithmName)}</strong></div>
+                <p>${escapeHtml(algo.whyItFits)}</p>
+                <p class="meta"><strong>Pros:</strong> ${escapeHtml(algo.pros)} · <strong>Cons:</strong> ${escapeHtml(algo.cons)}</p>
               </div>`
               )
               .join('')}
@@ -252,26 +234,17 @@ export function downloadHtmlReport(
       ${report.statisticalTechniques
         .map(
           (t) => `<div class="block">
-          <div class="block-head"><strong>${escapeHtml(t.techniqueName)}</strong> · ${escapeHtml(t.category)}</div>
-          <p>${escapeHtml(t.plainEnglishPurpose)}</p>
-          <p class="meta">${escapeHtml(t.analystDetails)}</p>
+          <div class="block-head"><strong>${escapeHtml(t.techniqueName)}</strong> (${t.columnsToAnalyze.map((c) => `<code>${escapeHtml(c)}</code>`).join(', ')})</div>
+          <p>${escapeHtml(t.insightGained)}</p>
         </div>`
         )
         .join('')}
-      <h3>Expected KPIs</h3>
-      <ul>${report.businessImpactAndLimitations.expectedKpis
-        .map(
-          (k) =>
-            `<li><strong>${escapeHtml(k.metricName)}:</strong> ${escapeHtml(k.targetDirection)} (${escapeHtml(k.measurementApproach)})</li>`
-        )
-        .join('')}</ul>
+      <h3>Real-World Applications</h3>
+      <ul>${report.businessImpactAndRisks.applications.map((a) => `<li>${escapeHtml(a)}</li>`).join('')}</ul>
+      <h3>Expected Outcomes</h3>
+      <ul>${report.businessImpactAndRisks.expectedOutcomes.map((o) => `<li>${escapeHtml(o)}</li>`).join('')}</ul>
       <h3>Limitations &amp; Risks</h3>
-      <ul>${report.businessImpactAndLimitations.limitationsAndRisks
-        .map(
-          (r) =>
-            `<li><strong>[${escapeHtml(r.severity)}] ${escapeHtml(r.riskTitle)}:</strong> ${escapeHtml(r.description)} <em>Mitigation:</em> ${escapeHtml(r.mitigation)}</li>`
-        )
-        .join('')}</ul>
+      <ul>${report.businessImpactAndRisks.limitationsAndRisks.map((r) => `<li>${escapeHtml(r)}</li>`).join('')}</ul>
     </section>
   `
     : `<section><p>AI recommendations were not yet generated at export time.</p></section>`;
@@ -292,7 +265,6 @@ export function downloadHtmlReport(
     .kpi { border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; }
     .kpi-label { font-size: 12px; color: #64748b; }
     .kpi-value { font-size: 20px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
-    .split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
     table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin: 12px 0 24px; }
     th, td { border: 1px solid #e2e8f0; padding: 7px 9px; text-align: left; vertical-align: top; }
     th { background: #f8fafc; font-weight: 600; }

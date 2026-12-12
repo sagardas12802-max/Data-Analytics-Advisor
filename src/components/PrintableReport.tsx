@@ -23,12 +23,6 @@ export const PrintableReport: React.FC<PrintableReportProps> = ({ profile, repor
           Dataset: <span className="font-mono font-semibold text-slate-900">{profile.fileName}</span>{' '}
           · Size: {formatFileSize(profile.fileSizeBytes)} · Generated: {timestamp}
         </div>
-        {report?.datasetSummary?.inferredDomain && (
-          <div className="mt-1 text-xs text-slate-600">
-            Detected Domain:{' '}
-            <strong className="text-slate-900">{report.datasetSummary.inferredDomain}</strong>
-          </div>
-        )}
       </header>
 
       {/* Section 1: Data Health Summary */}
@@ -100,26 +94,26 @@ export const PrintableReport: React.FC<PrintableReportProps> = ({ profile, repor
         <>
           <section className="mt-6 print-break-before">
             <h2 className="text-base font-bold text-slate-900 pb-1.5 border-b border-slate-200">
-              2. Data Cleanup &amp; Prep
+              2. Executive Overview &amp; Data Cleanup Plan
             </h2>
-            <p className="mt-2 text-xs text-slate-800">{report.dataCleanupPlan.overallAssessment}</p>
-            <div className="mt-3 grid grid-cols-2 gap-4 text-xs">
-              <div className="border border-slate-200 rounded p-3">
-                <div className="font-bold text-slate-900 mb-1">Issues Found</div>
-                <ul className="list-disc pl-4 space-y-1">
-                  {report.dataCleanupPlan.issuesFoundSummary.map((i, idx) => (
-                    <li key={idx}>{i}</li>
-                  ))}
-                </ul>
-              </div>
-              <div className="border border-slate-200 rounded p-3">
-                <div className="font-bold text-slate-900 mb-1">Simple Fix Steps</div>
-                <ul className="list-disc pl-4 space-y-1">
-                  {report.dataCleanupPlan.simpleFixStepsSummary.map((s, idx) => (
-                    <li key={idx}>{s}</li>
-                  ))}
-                </ul>
-              </div>
+            <p className="mt-2 text-xs text-slate-800">{report.datasetSummary}</p>
+            <div className="mt-3 space-y-2">
+              {report.dataQuality.map((item, idx) => (
+                <div
+                  key={idx}
+                  className="border border-slate-200 rounded p-2.5 text-xs print-break-inside-avoid"
+                >
+                  <div className="font-bold text-slate-900">
+                    [{item.severity}] <span className="font-mono">{item.affectedColumns.join(', ')}</span>
+                  </div>
+                  <p className="mt-0.5 text-slate-700">
+                    <strong>Issue:</strong> {item.issue}
+                  </p>
+                  <p className="mt-0.5 text-slate-900">
+                    <strong>Fix:</strong> {item.fixStep}
+                  </p>
+                </div>
+              ))}
             </div>
           </section>
 
@@ -129,19 +123,22 @@ export const PrintableReport: React.FC<PrintableReportProps> = ({ profile, repor
             </h2>
             <div className="mt-3 space-y-4">
               {report.analyticalObjectives.map((obj, idx) => {
-                const sorted = [...obj.rankedAlgorithms].sort((a, b) => a.rank - b.rank);
+                const rec = report.algorithmRecommendations[idx];
+                const sorted = rec
+                  ? [...rec.rankedAlgorithms].sort((a, b) => a.rank - b.rank)
+                  : [];
                 return (
-                  <div key={obj.id || idx} className="space-y-2">
+                  <div key={idx} className="space-y-2">
                     <div className="print-break-inside-avoid">
                       <h3 className="text-sm font-bold text-slate-900">
-                        Goal {idx + 1}: {obj.title} ({obj.problemType})
+                        Goal {idx + 1}: {obj.goalTitle} ({obj.problemType})
                       </h3>
-                      <p className="text-xs text-slate-700 mt-0.5">{obj.plainEnglishGoal}</p>
+                      <p className="text-xs text-slate-700 mt-0.5">{obj.businessQuestion}</p>
                       <div className="mt-1 text-xs text-slate-600">
                         <strong>Target:</strong>{' '}
                         <span className="font-mono">{obj.targetVariable}</span> ·{' '}
                         <strong>Key Factors:</strong>{' '}
-                        <span className="font-mono">{obj.inputFeatures.join(', ')}</span>
+                        <span className="font-mono">{obj.inputVariables.join(', ')}</span>
                       </div>
                     </div>
 
@@ -154,11 +151,11 @@ export const PrintableReport: React.FC<PrintableReportProps> = ({ profile, repor
                       >
                         <div className="text-xs font-bold text-slate-900">
                           #{algo.rank}
-                          {algo.rank === 1 ? ' Best Choice' : ''}: {algo.name} ({algo.family})
+                          {algo.rank === 1 ? ' Best Choice' : ''}: {algo.algorithmName}
                         </div>
-                        <p className="mt-1 text-xs text-slate-800">{algo.plainEnglishWhy}</p>
+                        <p className="mt-1 text-xs text-slate-800">{algo.whyItFits}</p>
                         <p className="mt-0.5 text-[11px] text-slate-600">
-                          {algo.technicalJustification}
+                          <strong>Pros:</strong> {algo.pros} · <strong>Cons:</strong> {algo.cons}
                         </p>
                       </div>
                     ))}
@@ -179,32 +176,32 @@ export const PrintableReport: React.FC<PrintableReportProps> = ({ profile, repor
                   className="border border-slate-200 rounded p-2.5 print-break-inside-avoid text-xs"
                 >
                   <div className="font-bold text-slate-900">
-                    {t.techniqueName} ({t.category})
+                    {t.techniqueName} ({t.columnsToAnalyze.join(', ')})
                   </div>
-                  <p className="mt-0.5 text-slate-700">{t.plainEnglishPurpose}</p>
+                  <p className="mt-0.5 text-slate-700">{t.insightGained}</p>
                 </div>
               ))}
             </div>
 
             <div className="mt-4 text-xs space-y-2">
-              <div className="font-bold text-slate-900">Expected KPIs</div>
+              <div className="font-bold text-slate-900">Real-World Applications</div>
               <ul className="list-disc pl-5 space-y-1">
-                {report.businessImpactAndLimitations.expectedKpis.map((k, idx) => (
-                  <li key={idx}>
-                    <strong>{k.metricName}:</strong> {k.targetDirection} ({k.measurementApproach})
-                  </li>
+                {report.businessImpactAndRisks.applications.map((a, idx) => (
+                  <li key={idx}>{a}</li>
+                ))}
+              </ul>
+
+              <div className="font-bold text-slate-900 pt-2">Expected Outcomes</div>
+              <ul className="list-disc pl-5 space-y-1">
+                {report.businessImpactAndRisks.expectedOutcomes.map((o, idx) => (
+                  <li key={idx}>{o}</li>
                 ))}
               </ul>
 
               <div className="font-bold text-slate-900 pt-2">Watch-Outs &amp; Risks</div>
               <ul className="list-disc pl-5 space-y-1">
-                {report.businessImpactAndLimitations.limitationsAndRisks.map((r, idx) => (
-                  <li key={idx}>
-                    <strong>
-                      [{r.severity}] {r.riskTitle}:
-                    </strong>{' '}
-                    {r.description} <em>Mitigation:</em> {r.mitigation}
-                  </li>
+                {report.businessImpactAndRisks.limitationsAndRisks.map((r, idx) => (
+                  <li key={idx}>{r}</li>
                 ))}
               </ul>
             </div>

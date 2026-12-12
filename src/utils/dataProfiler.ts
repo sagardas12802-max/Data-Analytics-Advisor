@@ -2,6 +2,7 @@ import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
 import {
   ColumnProfile,
+  CompactColumnProfile,
   DatasetProfile,
   DatasetProfilePayload,
   InferredDataType,
@@ -380,15 +381,34 @@ export function createAiPayload(
   profile: DatasetProfile,
   customFocus?: string
 ): DatasetProfilePayload {
+  const compactColumns: CompactColumnProfile[] = profile.columns.map((col) => {
+    const compact: CompactColumnProfile = {
+      name: col.name,
+      type: col.inferredType,
+      missingPct: col.missingPct,
+      uniqueCount: col.uniqueCount,
+    };
+    if (col.numericStats) {
+      compact.min = col.numericStats.min;
+      compact.max = col.numericStats.max;
+      compact.mean = col.numericStats.mean;
+      if (col.numericStats.outlierCount > 0) {
+        compact.outlierCount = col.numericStats.outlierCount;
+      }
+    } else if (col.dateStats) {
+      compact.dateRange = `${col.dateStats.minDate} to ${col.dateStats.maxDate}`;
+    }
+    return compact;
+  });
+
   return {
     fileName: profile.fileName,
     totalRows: profile.totalRows,
     totalColumns: profile.totalColumns,
     duplicateRowCount: profile.duplicateRowCount,
-    completenessPct: profile.completenessPct,
     dataHealthScore: profile.dataHealthScore,
-    columns: profile.columns,
-    sampleRows: profile.sampleRowsForAI,
+    columns: compactColumns,
+    sampleRows: profile.sampleRowsForAI.slice(0, 10),
     customFocus: customFocus?.trim() || undefined,
   };
 }

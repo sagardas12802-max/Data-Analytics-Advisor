@@ -312,12 +312,21 @@ export default function App() {
             {/* Step 2 or Step 3 Viewport */}
             <main className="max-w-[1280px] mx-auto px-4 sm:px-6 py-8">
               {currentStep === 2 && (
-                <DataProfileView
-                  profile={profile}
-                  isAnalyzing={isAnalyzing}
-                  hasReport={Boolean(report)}
-                  onGoToStrategy={() => setCurrentStep(3)}
-                />
+                <div className="space-y-6">
+                  {analysisError && (
+                    <AdvisoryErrorState
+                      compact
+                      message={analysisError}
+                      onRetry={() => runGeminiAnalysis(profile, customFocusInput)}
+                    />
+                  )}
+                  <DataProfileView
+                    profile={profile}
+                    isAnalyzing={isAnalyzing}
+                    hasReport={Boolean(report)}
+                    onGoToStrategy={() => setCurrentStep(3)}
+                  />
+                </div>
               )}
 
               {currentStep === 3 &&
