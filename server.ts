@@ -409,11 +409,70 @@ async function generateAdvisoryWithRetry(payload: DatasetProfilePayload) {
         throw new Error('Empty response received from Gemini API.');
       }
 
-      const parsed = JSON.parse(rawText);
+      const parsed = JSON.parse(rawText) as Record<string, unknown>;
       const analysisDurationMs = Date.now() - startTime;
 
+      const rawImpact = (parsed.businessImpactAndRisks ?? {}) as Record<string, unknown>;
+      const toStringArray = (val: unknown): string[] =>
+        Array.isArray(val) ? val.map((item) => String(item ?? '')).filter(Boolean) : [];
+
+      const dataQuality = Array.isArray(parsed.dataQuality)
+        ? parsed.dataQuality.map((item: Record<string, unknown>) => ({
+            issue: String(item?.issue ?? ''),
+            affectedColumns: toStringArray(item?.affectedColumns),
+            severity:
+              item?.severity === 'High' || item?.severity === 'Medium' || item?.severity === 'Low'
+                ? item.severity
+                : 'Medium',
+            fixStep: String(item?.fixStep ?? ''),
+          }))
+        : [];
+
+      const analyticalObjectives = Array.isArray(parsed.analyticalObjectives)
+        ? parsed.analyticalObjectives.map((obj: Record<string, unknown>) => ({
+            goalTitle: String(obj?.goalTitle ?? 'Analytical Objective'),
+            problemType: String(obj?.problemType ?? 'Predictive Modeling'),
+            targetVariable: String(obj?.targetVariable ?? ''),
+            inputVariables: toStringArray(obj?.inputVariables),
+            businessQuestion: String(obj?.businessQuestion ?? ''),
+          }))
+        : [];
+
+      const algorithmRecommendations = Array.isArray(parsed.algorithmRecommendations)
+        ? parsed.algorithmRecommendations.map((rec: Record<string, unknown>) => ({
+            objectiveTitle: String(rec?.objectiveTitle ?? 'Objective'),
+            rankedAlgorithms: Array.isArray(rec?.rankedAlgorithms)
+              ? rec.rankedAlgorithms.map((algo: Record<string, unknown>, idx: number) => ({
+                  rank: algo?.rank === 1 || algo?.rank === 2 || algo?.rank === 3 ? algo.rank : ((idx + 1) as 1 | 2 | 3),
+                  algorithmName: String(algo?.algorithmName ?? 'Model'),
+                  fitLabel: String(algo?.fitLabel ?? 'Recommended'),
+                  whyItFits: toStringArray(algo?.whyItFits),
+                  pros: String(algo?.pros ?? ''),
+                  cons: String(algo?.cons ?? ''),
+                }))
+              : [],
+          }))
+        : [];
+
+      const statisticalTechniques = Array.isArray(parsed.statisticalTechniques)
+        ? parsed.statisticalTechniques.map((tech: Record<string, unknown>) => ({
+            techniqueName: String(tech?.techniqueName ?? ''),
+            columnsToAnalyze: toStringArray(tech?.columnsToAnalyze),
+            insightGained: String(tech?.insightGained ?? ''),
+          }))
+        : [];
+
       return {
-        ...parsed,
+        datasetSummary: String(parsed.datasetSummary ?? ''),
+        dataQuality,
+        analyticalObjectives,
+        algorithmRecommendations,
+        statisticalTechniques,
+        businessImpactAndRisks: {
+          applications: toStringArray(rawImpact.applications),
+          expectedOutcomes: toStringArray(rawImpact.expectedOutcomes),
+          limitationsAndRisks: toStringArray(rawImpact.limitationsAndRisks),
+        },
         generatedAt: new Date().toISOString(),
         modelUsed: DATASET_MODEL,
         analysisDurationMs,

@@ -61,25 +61,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'cleanup',
       label: 'Data Cleanup Plan',
       icon: ClipboardCheck,
-      badge: report ? report.dataQuality.length : null,
+      badge: report?.dataQuality ? report.dataQuality.length : null,
     },
     {
       id: 'goals',
       label: 'Goals & Variables',
       icon: Target,
-      badge: report ? report.analyticalObjectives.length : null,
+      badge: report?.analyticalObjectives ? report.analyticalObjectives.length : null,
     },
     {
       id: 'models',
       label: 'ML Model Rankings',
       icon: Cpu,
-      badge: report ? report.algorithmRecommendations.length : null,
+      badge: report?.algorithmRecommendations ? report.algorithmRecommendations.length : null,
     },
     {
       id: 'impact',
       label: 'Stats & Business Impact',
       icon: TrendingUp,
-      badge: report ? report.statisticalTechniques.length : null,
+      badge: report?.statisticalTechniques ? report.statisticalTechniques.length : null,
     },
   ];
 

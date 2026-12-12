@@ -5,7 +5,79 @@ import {
   DocumentAnalysisResult,
 } from '../types/analytics';
 
-const CACHE_PREFIX = 'datapulse_ai_cache_v1';
+const CACHE_PREFIX = 'datapulse_ai_cache_v2';
+
+function normalizeAdvisoryReport(raw: unknown): AdvisoryReport | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Partial<AdvisoryReport>;
+  if (!obj.datasetSummary && !Array.isArray(obj.analyticalObjectives)) {
+    return null;
+  }
+
+  return {
+    datasetSummary: String(obj.datasetSummary ?? ''),
+    dataQuality: Array.isArray(obj.dataQuality)
+      ? obj.dataQuality.map((item) => ({
+          issue: String(item?.issue ?? ''),
+          affectedColumns: Array.isArray(item?.affectedColumns) ? item.affectedColumns : [],
+          severity:
+            item?.severity === 'High' || item?.severity === 'Medium' || item?.severity === 'Low'
+              ? item.severity
+              : 'Medium',
+          fixStep: String(item?.fixStep ?? ''),
+        }))
+      : [],
+    analyticalObjectives: Array.isArray(obj.analyticalObjectives)
+      ? obj.analyticalObjectives.map((goal) => ({
+          goalTitle: String(goal?.goalTitle ?? ''),
+          problemType: String(goal?.problemType ?? ''),
+          targetVariable: String(goal?.targetVariable ?? ''),
+          inputVariables: Array.isArray(goal?.inputVariables) ? goal.inputVariables : [],
+          businessQuestion: String(goal?.businessQuestion ?? ''),
+        }))
+      : [],
+    algorithmRecommendations: Array.isArray(obj.algorithmRecommendations)
+      ? obj.algorithmRecommendations.map((rec) => ({
+          objectiveTitle: String(rec?.objectiveTitle ?? ''),
+          rankedAlgorithms: Array.isArray(rec?.rankedAlgorithms)
+            ? rec.rankedAlgorithms.map((algo, idx) => ({
+                rank:
+                  algo?.rank === 1 || algo?.rank === 2 || algo?.rank === 3
+                    ? algo.rank
+                    : ((idx + 1) as 1 | 2 | 3),
+                algorithmName: String(algo?.algorithmName ?? ''),
+                fitLabel: String(algo?.fitLabel ?? ''),
+                whyItFits: Array.isArray(algo?.whyItFits) ? algo.whyItFits : [],
+                pros: String(algo?.pros ?? ''),
+                cons: String(algo?.cons ?? ''),
+              }))
+            : [],
+        }))
+      : [],
+    statisticalTechniques: Array.isArray(obj.statisticalTechniques)
+      ? obj.statisticalTechniques.map((tech) => ({
+          techniqueName: String(tech?.techniqueName ?? ''),
+          columnsToAnalyze: Array.isArray(tech?.columnsToAnalyze) ? tech.columnsToAnalyze : [],
+          insightGained: String(tech?.insightGained ?? ''),
+        }))
+      : [],
+    businessImpactAndRisks: {
+      applications: Array.isArray(obj.businessImpactAndRisks?.applications)
+        ? obj.businessImpactAndRisks.applications
+        : [],
+      expectedOutcomes: Array.isArray(obj.businessImpactAndRisks?.expectedOutcomes)
+        ? obj.businessImpactAndRisks.expectedOutcomes
+        : [],
+      limitationsAndRisks: Array.isArray(obj.businessImpactAndRisks?.limitationsAndRisks)
+        ? obj.businessImpactAndRisks.limitationsAndRisks
+        : [],
+    },
+    generatedAt: String(obj.generatedAt ?? new Date().toISOString()),
+    modelUsed: String(obj.modelUsed ?? 'gemini-3.5-flash-lite'),
+    analysisDurationMs: obj.analysisDurationMs,
+    fromCache: Boolean(obj.fromCache),
+  };
+}
 
 export function buildCacheKey(
   fileName: string,
@@ -29,12 +101,10 @@ export function getCachedAdvisoryReport(
       buildCacheKey(fileName, totalRows, customFocus, sheetName)
     );
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as AdvisoryReport;
-    if (!parsed || !parsed.datasetSummary || !Array.isArray(parsed.analyticalObjectives)) {
-      return null;
-    }
+    const normalized = normalizeAdvisoryReport(JSON.parse(raw));
+    if (!normalized) return null;
     return {
-      ...parsed,
+      ...normalized,
       fromCache: true,
     };
   } catch {
@@ -95,9 +165,14 @@ export async function requestAdvisoryReport(
   }
 
   const clientElapsedMs = Math.round(performance.now() - clientStart);
+  const normalized = normalizeAdvisoryReport(data);
+  if (!normalized) {
+    throw new Error('The AI advisor returned an incomplete response. Please click Retry.');
+  }
+
   const report: AdvisoryReport = {
-    ...(data as AdvisoryReport),
-    analysisDurationMs: (data as AdvisoryReport).analysisDurationMs ?? clientElapsedMs,
+    ...normalized,
+    analysisDurationMs: normalized.analysisDurationMs ?? clientElapsedMs,
     fromCache: false,
   };
 
