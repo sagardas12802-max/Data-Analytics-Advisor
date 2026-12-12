@@ -22,7 +22,6 @@ import { LiveTranslationView } from './components/LiveTranslationView';
 import { PrintableReport } from './components/PrintableReport';
 import { Sidebar } from './components/Sidebar';
 import { UploadWorkspace } from './components/UploadWorkspace';
-import { SampleDatasetDescriptor } from './data/sampleDatasets';
 import { requestAdvisoryReport } from './services/advisorApi';
 import {
   AdvisoryReport,
@@ -30,8 +29,9 @@ import {
   WorkspaceSection,
 } from './types/analytics';
 import {
-  buildDatasetProfile,
   createAiPayload,
+  parseExcelSheetProfile,
+  ParsedWorkbookSession,
   parseUploadedFile,
 } from './utils/dataProfiler';
 import {
@@ -51,6 +51,7 @@ const SECTION_TITLES: Record<WorkspaceSection, string> = {
 
 export default function App() {
   const [profile, setProfile] = useState<DatasetProfile | null>(null);
+  const [workbookSession, setWorkbookSession] = useState<ParsedWorkbookSession | null>(null);
   const [report, setReport] = useState<AdvisoryReport | null>(null);
   const [activeSection, setActiveSection] = useState<WorkspaceSection>('overview');
 
@@ -59,6 +60,7 @@ export default function App() {
 
   const [isParsing, setIsParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
+  const [sheetError, setSheetError] = useState<string | null>(null);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
@@ -132,6 +134,7 @@ export default function App() {
       setProfile(newProfile);
       setActiveSection('overview');
       setParseError(null);
+      setSheetError(null);
       void runGeminiAnalysis(newProfile, false);
     },
     [runGeminiAnalysis]
@@ -141,9 +144,11 @@ export default function App() {
     async (file: File) => {
       setIsParsing(true);
       setParseError(null);
+      setSheetError(null);
       try {
-        const parsedProfile = await parseUploadedFile(file);
-        activateProfile(parsedProfile);
+        const result = await parseUploadedFile(file);
+        setWorkbookSession(result.workbookSession);
+        activateProfile(result.profile);
       } catch (err) {
         const msg =
           err instanceof Error
@@ -157,29 +162,22 @@ export default function App() {
     [activateProfile]
   );
 
-  const handleSampleSelected = useCallback(
-    (sample: SampleDatasetDescriptor) => {
-      setIsParsing(true);
-      setParseError(null);
+  const handleSelectSheet = useCallback(
+    (sheetName: string) => {
+      if (!workbookSession) return;
+      setSheetError(null);
       try {
-        const rows = sample.generateRows();
-        const estimatedBytes = JSON.stringify(rows).length;
-        const parsedProfile = buildDatasetProfile({
-          rows,
-          fileName: sample.fileName,
-          fileSizeBytes: estimatedBytes,
-          fileFormat: 'SAMPLE',
-        });
-        activateProfile(parsedProfile);
+        const nextProfile = parseExcelSheetProfile(workbookSession, sheetName);
+        activateProfile(nextProfile);
       } catch (err) {
-        setParseError(
-          err instanceof Error ? err.message : 'Unable to initialize demo dataset.'
-        );
-      } finally {
-        setIsParsing(false);
+        const msg =
+          err instanceof Error
+            ? err.message
+            : `Unable to profile worksheet "${sheetName}".`;
+        setSheetError(msg);
       }
     },
-    [activateProfile]
+    [workbookSession, activateProfile]
   );
 
   const handleQuickUploadChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -225,7 +223,6 @@ export default function App() {
         activeSection={activeSection}
         onSelectSection={setActiveSection}
         onTriggerUpload={() => quickUploadInputRef.current?.click()}
-        onSelectSample={handleSampleSelected}
         isParsing={isParsing}
       />
 
@@ -376,7 +373,6 @@ export default function App() {
           ) : !profile ? (
             <UploadWorkspace
               onFileSelected={handleFileSelected}
-              onSampleSelected={handleSampleSelected}
               isParsing={isParsing}
               parseError={parseError}
               onDismissError={() => setParseError(null)}
@@ -393,10 +389,14 @@ export default function App() {
 
               {activeSection === 'overview' && (
                 <DataProfileView
+                  key={`${profile.fileName}:${profile.sheetName ?? 'default'}:${profile.parsedAt}`}
                   profile={profile}
                   report={report}
                   isAnalyzing={isAnalyzing}
                   onNavigateToCleanup={() => setActiveSection('cleanup')}
+                  onSelectSheet={workbookSession ? handleSelectSheet : undefined}
+                  sheetError={sheetError}
+                  onDismissSheetError={() => setSheetError(null)}
                 />
               )}
 

@@ -1,18 +1,15 @@
 import React, { useRef, useState } from 'react';
 import {
   AlertCircle,
-  ArrowRight,
   Cpu,
   FileSpreadsheet,
   ShieldCheck,
   Target,
   UploadCloud,
 } from 'lucide-react';
-import { SAMPLE_DATASETS, SampleDatasetDescriptor } from '../data/sampleDatasets';
 
 interface UploadWorkspaceProps {
   onFileSelected: (file: File) => void;
-  onSampleSelected: (sample: SampleDatasetDescriptor) => void;
   isParsing: boolean;
   parseError: string | null;
   onDismissError: () => void;
@@ -20,7 +17,6 @@ interface UploadWorkspaceProps {
 
 export const UploadWorkspace: React.FC<UploadWorkspaceProps> = ({
   onFileSelected,
-  onSampleSelected,
   isParsing,
   parseError,
   onDismissError,
@@ -65,8 +61,8 @@ export const UploadWorkspace: React.FC<UploadWorkspaceProps> = ({
           Upload your spreadsheet to unlock instant health checks and ML recommendations.
         </h1>
         <p className="mt-2.5 text-sm sm:text-base text-slate-600 leading-relaxed">
-          Drop any CSV or Excel workbook below—or launch a demo dataset from the sidebar—to
-          profile every column locally and generate sub-2-second AI modeling guidance.
+          Drop any CSV or Excel workbook below to profile every column locally and generate
+          sub-2-second AI modeling guidance.
         </p>
       </section>
 
@@ -140,45 +136,13 @@ export const UploadWorkspace: React.FC<UploadWorkspaceProps> = ({
         )}
       </section>
 
-      {/* One-Click Demo Datasets */}
-      <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {SAMPLE_DATASETS.map((sample) => (
-          <div
-            key={sample.id}
-            className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-4"
-          >
-            <div>
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-emerald-700">{sample.domain}</span>
-                <span className="text-slate-500 tabular-nums">
-                  {sample.rowCountLabel} · {sample.columnCountLabel}
-                </span>
-              </div>
-              <h3 className="mt-1.5 text-base font-bold text-slate-900">{sample.title}</h3>
-              <p className="mt-1 text-xs text-slate-600 leading-relaxed">{sample.description}</p>
-            </div>
-
-            <button
-              type="button"
-              disabled={isParsing}
-              onClick={() => onSampleSelected(sample)}
-              className="inline-flex items-center justify-between px-3.5 py-2 text-xs font-semibold text-slate-900 bg-slate-50 hover:bg-slate-900 hover:text-white border border-slate-200 rounded-lg transition-colors whitespace-nowrap"
-            >
-              <span>Load {sample.buttonLabel} Demo</span>
-              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        ))}
-      </section>
-
-      {/* Capabilities Strip */}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-5 pt-2">
         <div className="flex items-start gap-3">
           <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
           <div>
-            <h3 className="text-xs font-semibold text-slate-900">Instant Client-Side Profile</h3>
+            <h3 className="text-xs font-semibold text-slate-900">Instant Client-Side Profiler</h3>
             <p className="mt-0.5 text-xs text-slate-500 leading-relaxed">
-              Completeness bar, duplicate check, and per-column stats computed locally.
+              Multi-sheet Excel, duplicate checks, IQR outliers, and 10-row NULL previews computed locally.
             </p>
           </div>
         </div>

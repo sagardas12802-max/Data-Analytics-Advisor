@@ -10,19 +10,24 @@ const CACHE_PREFIX = 'datapulse_ai_cache_v1';
 export function buildCacheKey(
   fileName: string,
   totalRows: number,
-  customFocus?: string
+  customFocus?: string,
+  sheetName?: string
 ): string {
   const focusPart = customFocus?.trim().toLowerCase() || 'default';
-  return `${CACHE_PREFIX}:${fileName}:${totalRows}:${focusPart}`;
+  const sheetPart = sheetName?.trim() || 'default';
+  return `${CACHE_PREFIX}:${fileName}:${sheetPart}:${totalRows}:${focusPart}`;
 }
 
 export function getCachedAdvisoryReport(
   fileName: string,
   totalRows: number,
-  customFocus?: string
+  customFocus?: string,
+  sheetName?: string
 ): AdvisoryReport | null {
   try {
-    const raw = sessionStorage.getItem(buildCacheKey(fileName, totalRows, customFocus));
+    const raw = sessionStorage.getItem(
+      buildCacheKey(fileName, totalRows, customFocus, sheetName)
+    );
     if (!raw) return null;
     const parsed = JSON.parse(raw) as AdvisoryReport;
     if (!parsed || !parsed.datasetSummary || !Array.isArray(parsed.analyticalObjectives)) {
@@ -41,10 +46,11 @@ export function saveAdvisoryReportToCache(
   fileName: string,
   totalRows: number,
   report: AdvisoryReport,
-  customFocus?: string
+  customFocus?: string,
+  sheetName?: string
 ): void {
   try {
-    const key = buildCacheKey(fileName, totalRows, customFocus);
+    const key = buildCacheKey(fileName, totalRows, customFocus, sheetName);
     sessionStorage.setItem(key, JSON.stringify({ ...report, fromCache: false }));
   } catch {
     // Ignore sessionStorage quota issues
@@ -59,7 +65,8 @@ export async function requestAdvisoryReport(
     const cached = getCachedAdvisoryReport(
       payload.fileName,
       payload.totalRows,
-      payload.customFocus
+      payload.customFocus,
+      payload.sheetName
     );
     if (cached) {
       return cached;
@@ -98,7 +105,8 @@ export async function requestAdvisoryReport(
     payload.fileName,
     payload.totalRows,
     report,
-    payload.customFocus
+    payload.customFocus,
+    payload.sheetName
   );
 
   return report;

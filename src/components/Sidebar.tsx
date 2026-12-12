@@ -5,7 +5,6 @@ import {
   ChevronRight,
   ClipboardCheck,
   Cpu,
-  Database,
   FileSearch,
   FileSpreadsheet,
   Languages,
@@ -14,7 +13,6 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { SAMPLE_DATASETS, SampleDatasetDescriptor } from '../data/sampleDatasets';
 import {
   AdvisoryReport,
   DatasetProfile,
@@ -32,7 +30,6 @@ interface SidebarProps {
   activeSection: WorkspaceSection;
   onSelectSection: (section: WorkspaceSection) => void;
   onTriggerUpload: () => void;
-  onSelectSample: (sample: SampleDatasetDescriptor) => void;
   isParsing: boolean;
 }
 
@@ -46,7 +43,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeSection,
   onSelectSection,
   onTriggerUpload,
-  onSelectSample,
   isParsing,
 }) => {
   const navItems: {
@@ -171,6 +167,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {profile.fileName}
                 </span>
               </div>
+              {profile.sheetName && (
+                <div className="mt-1 text-[11px] text-emerald-300 font-mono truncate">
+                  Sheet: {profile.sheetName}
+                </div>
+              )}
               <div className="mt-1.5 flex items-center gap-2 text-[11px] text-slate-400 tabular-nums">
                 <span>{profile.totalRows.toLocaleString()} rows</span>
                 <span aria-hidden="true">·</span>
@@ -287,41 +288,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             })}
           </div>
         </nav>
-
-        {/* Demo Datasets Section */}
-        <div className="p-3 border-t border-slate-800/90 space-y-1.5">
-          {!isCompact && (
-            <div className="px-2 pb-1 text-[11px] font-semibold text-slate-400">
-              Demo Datasets
-            </div>
-          )}
-
-          {SAMPLE_DATASETS.map((sample) => (
-            <button
-              key={sample.id}
-              type="button"
-              disabled={isParsing}
-              onClick={() => {
-                onSelectSample(sample);
-                onCloseMobile();
-              }}
-              title={`Load ${sample.buttonLabel}`}
-              className={`w-full flex items-center rounded-lg text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white border border-transparent hover:border-slate-700/80 transition-colors whitespace-nowrap ${
-                isCompact ? 'justify-center p-2.5' : 'justify-between gap-2 px-2.5 py-2'
-              }`}
-            >
-              <span className="flex items-center gap-2 min-w-0">
-                <Database className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-                {!isCompact && <span className="truncate">{sample.buttonLabel}</span>}
-              </span>
-              {!isCompact && (
-                <span className="text-[11px] text-slate-500 tabular-nums shrink-0">
-                  {sample.rowCountLabel}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
       </div>
     );
   };

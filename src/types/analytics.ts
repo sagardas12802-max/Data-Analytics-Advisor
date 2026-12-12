@@ -3,7 +3,7 @@ export type InferredDataType =
   | 'Categorical'
   | 'Date/Time'
   | 'Boolean'
-  | 'Text';
+  | 'Free Text';
 
 export interface NumericStats {
   min: number;
@@ -24,12 +24,16 @@ export interface CategoricalTopValue {
 export interface DateRangeStats {
   minDate: string;
   maxDate: string;
+  spanDays: number;
+  spanLabel: string;
 }
 
 export interface TextLengthStats {
   avgLength: number;
   maxLength: number;
 }
+
+export type CardinalityFlag = 'id' | 'constant' | null;
 
 export interface ColumnProfile {
   name: string;
@@ -39,6 +43,7 @@ export interface ColumnProfile {
   missingPct: number;
   uniqueCount: number;
   uniquePct: number;
+  cardinalityFlag: CardinalityFlag;
   sampleValues: string[];
   numericStats?: NumericStats;
   topCategories?: CategoricalTopValue[];
@@ -51,8 +56,9 @@ export type RawRow = Record<string, string | number | boolean | Date | null | un
 export interface DatasetProfile {
   fileName: string;
   fileSizeBytes: number;
-  fileFormat: 'CSV' | 'XLSX' | 'XLS' | 'SAMPLE';
+  fileFormat: 'CSV' | 'XLSX' | 'XLS';
   sheetName?: string;
+  availableSheets?: string[];
   totalRows: number;
   totalColumns: number;
   duplicateRowCount: number;
@@ -60,6 +66,7 @@ export interface DatasetProfile {
   totalMissingCells: number;
   completenessPct: number;
   dataHealthScore: number;
+  profilingDurationMs: number;
   columns: ColumnProfile[];
   previewRows: Record<string, string>[];
   sampleRowsForAI: Record<string, string>[];
@@ -75,6 +82,7 @@ export interface CompactColumnProfile {
 
 export interface DatasetProfilePayload {
   fileName: string;
+  sheetName?: string;
   totalRows: number;
   totalColumns: number;
   duplicateRowCount: number;

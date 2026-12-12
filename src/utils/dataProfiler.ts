@@ -1,6 +1,7 @@
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
 import {
+  CardinalityFlag,
   ColumnProfile,
   CompactColumnProfile,
   DatasetProfile,
@@ -10,20 +11,22 @@ import {
   RawRow,
 } from '../types/analytics';
 
-const BOOLEAN_TOKENS = new Set([
-  'true',
-  'false',
-  'yes',
-  'no',
-  'y',
-  'n',
-  't',
-  'f',
-  '0',
-  '1',
-]);
+export interface ParsedWorkbookSession {
+  fileName: string;
+  fileSizeBytes: number;
+  fileFormat: 'XLSX' | 'XLS';
+  workbook: XLSX.WorkBook;
+  sheetNames: string[];
+}
+
+export interface ParsedUploadResult {
+  profile: DatasetProfile;
+  workbookSession: ParsedWorkbookSession | null;
+}
 
 const STRICT_BOOLEAN_TOKENS = new Set(['true', 'false', 'yes', 'no']);
+const BINARY_BOOLEAN_TOKENS = new Set(['true', 'false', 'yes', 'no', 'y', 'n', 't', 'f', '0', '1']);
+const MISSING_TOKENS = new Set(['', 'null', 'na', 'n/a', 'nan', 'none', 'undefined']);
 
 const DATE_PATTERNS = [
   /^\d{4}-\d{1,2}-\d{1,2}(?:[T\s]\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/,
@@ -34,28 +37,48 @@ const DATE_PATTERNS = [
 
 function isMissingValue(value: unknown): boolean {
   if (value === null || value === undefined) return true;
-  if (typeof value === 'number' && Number.isNaN(value)) return true;
+  if (typeof value === 'number') return !Number.isFinite(value);
+  if (typeof value === 'boolean') return false;
+  if (value instanceof Date) return Number.isNaN(value.getTime());
   const trimmed = String(value).trim();
   if (trimmed === '') return true;
-  const lower = trimmed.toLowerCase();
-  return lower === 'null' || lower === 'na' || lower === 'n/a' || lower === 'nan' || lower === 'none';
+  return MISSING_TOKENS.has(trimmed.toLowerCase());
 }
 
-function parseNumericToken(raw: string): number | null {
-  const cleaned = raw.trim().replace(/^[$€£¥]/, '').replace(/,/g, '').replace(/%$/, '');
+function parseNumericValue(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === 'boolean' || value instanceof Date) return null;
+  const raw = String(value).trim();
+  if (raw === '') return null;
+  const cleaned = raw.replace(/^[$€£¥]/, '').replace(/,/g, '').replace(/%$/, '');
   if (cleaned === '' || cleaned === '-' || cleaned === '.') return null;
   const num = Number(cleaned);
   return Number.isFinite(num) ? num : null;
 }
 
-function isLikelyDateString(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (trimmed.length < 6 || trimmed.length > 35) return false;
-  if (/^\d+(\.\d+)?$/.test(trimmed)) return false;
+function parseDateTimestamp(value: unknown): number | null {
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isNaN(ms) ? null : ms;
+  }
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (trimmed.length < 6 || trimmed.length > 35) return null;
+  if (/^\d+(\.\d+)?$/.test(trimmed)) return null;
   const matchesPattern = DATE_PATTERNS.some((pattern) => pattern.test(trimmed));
-  if (!matchesPattern) return false;
+  if (!matchesPattern) return null;
   const parsed = Date.parse(trimmed);
-  return !Number.isNaN(parsed);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function formatDateSpanLabel(spanDays: number): string {
+  if (spanDays <= 0) return 'Same day';
+  if (spanDays === 1) return '1 day';
+  if (spanDays < 60) return `${spanDays} days`;
+  if (spanDays < 730) return `${(spanDays / 30.44).toFixed(1)} mos`;
+  return `${(spanDays / 365.25).toFixed(1)} yrs`;
 }
 
 function computeNumericStats(values: number[]): NumericStats {
@@ -63,37 +86,49 @@ function computeNumericStats(values: number[]): NumericStats {
   const n = sorted.length;
   const min = sorted[0];
   const max = sorted[n - 1];
-  const sum = sorted.reduce((acc, v) => acc + v, 0);
+
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    sum += sorted[i];
+  }
   const mean = sum / n;
   const median =
     n % 2 === 0
       ? (sorted[n / 2 - 1] + sorted[n / 2]) / 2
       : sorted[Math.floor(n / 2)];
 
-  const variance =
-    n > 1
-      ? sorted.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / (n - 1)
-      : 0;
+  let sqDiffSum = 0;
+  for (let i = 0; i < n; i++) {
+    const d = sorted[i] - mean;
+    sqDiffSum += d * d;
+  }
+  const variance = n > 1 ? sqDiffSum / (n - 1) : 0;
   const stdDev = Math.sqrt(variance);
 
   let skewness = 0;
   if (n > 2 && stdDev > 0) {
-    const m3 = sorted.reduce((acc, v) => acc + Math.pow((v - mean) / stdDev, 3), 0);
-    skewness = m3 / n;
+    let m3Sum = 0;
+    for (let i = 0; i < n; i++) {
+      const z = (sorted[i] - mean) / stdDev;
+      m3Sum += z * z * z;
+    }
+    skewness = m3Sum / n;
   }
 
-  // IQR-based outlier detection
-  const q1Index = Math.floor(n * 0.25);
-  const q3Index = Math.floor(n * 0.75);
-  const q1 = sorted[q1Index];
-  const q3 = sorted[q3Index];
+  // IQR-based outlier detection (Tukey 1.5x IQR fences)
+  const q1 = sorted[Math.floor((n - 1) * 0.25)];
+  const q3 = sorted[Math.floor((n - 1) * 0.75)];
   const iqr = q3 - q1;
-  const lowerFence = q1 - 1.5 * iqr;
-  const upperFence = q3 + 1.5 * iqr;
-  const outlierCount =
-    iqr > 0
-      ? sorted.filter((v) => v < lowerFence || v > upperFence).length
-      : 0;
+  let outlierCount = 0;
+  if (iqr > 0) {
+    const lowerFence = q1 - 1.5 * iqr;
+    const upperFence = q3 + 1.5 * iqr;
+    for (let i = 0; i < n; i++) {
+      if (sorted[i] < lowerFence || sorted[i] > upperFence) {
+        outlierCount++;
+      }
+    }
+  }
 
   return {
     min: Number(min.toFixed(4)),
@@ -106,89 +141,115 @@ function computeNumericStats(values: number[]): NumericStats {
   };
 }
 
-function inferColumnProfile(columnName: string, rawValues: unknown[], totalRows: number): ColumnProfile {
+function inferColumnProfile(
+  columnName: string,
+  rawValues: unknown[],
+  totalRows: number
+): ColumnProfile {
   const nonNullStrings: string[] = [];
-  let missingCount = 0;
+  const parsedNumbers: number[] = [];
+  const parsedTimestamps: number[] = [];
 
-  for (const val of rawValues) {
+  let missingCount = 0;
+  let nativeBoolCount = 0;
+  let strictBoolCount = 0;
+  let binaryBoolCount = 0;
+  let dateMatches = 0;
+  let lengthSum = 0;
+  let maxLength = 0;
+  let longSpaceCount = 0;
+
+  for (let i = 0; i < rawValues.length; i++) {
+    const val = rawValues[i];
     if (isMissingValue(val)) {
       missingCount++;
-    } else if (val instanceof Date && !Number.isNaN(val.getTime())) {
-      nonNullStrings.push(val.toISOString().slice(0, 10));
-    } else {
-      nonNullStrings.push(String(val).trim());
+      continue;
     }
+
+    let strVal: string;
+    if (val instanceof Date) {
+      strVal = val.toISOString().slice(0, 10);
+      dateMatches++;
+      parsedTimestamps.push(val.getTime());
+    } else if (typeof val === 'boolean') {
+      strVal = val ? 'True' : 'False';
+      nativeBoolCount++;
+      strictBoolCount++;
+      binaryBoolCount++;
+    } else if (typeof val === 'number') {
+      strVal = String(val);
+      parsedNumbers.push(val);
+      if (val === 0 || val === 1) {
+        binaryBoolCount++;
+      }
+    } else {
+      strVal = String(val).trim();
+      const lower = strVal.toLowerCase();
+      if (STRICT_BOOLEAN_TOKENS.has(lower)) strictBoolCount++;
+      if (BINARY_BOOLEAN_TOKENS.has(lower)) binaryBoolCount++;
+
+      const ts = parseDateTimestamp(strVal);
+      if (ts !== null) {
+        dateMatches++;
+        parsedTimestamps.push(ts);
+      } else {
+        const num = parseNumericValue(strVal);
+        if (num !== null) {
+          parsedNumbers.push(num);
+        }
+      }
+    }
+
+    nonNullStrings.push(strVal);
+    const len = strVal.length;
+    lengthSum += len;
+    if (len > maxLength) maxLength = len;
+    if (len > 22 && strVal.includes(' ')) longSpaceCount++;
   }
 
   const nonNullCount = nonNullStrings.length;
   const missingPct = totalRows > 0 ? Number(((missingCount / totalRows) * 100).toFixed(2)) : 0;
 
   const frequencyMap = new Map<string, number>();
-  for (const s of nonNullStrings) {
+  for (let i = 0; i < nonNullCount; i++) {
+    const s = nonNullStrings[i];
     frequencyMap.set(s, (frequencyMap.get(s) ?? 0) + 1);
   }
   const uniqueCount = frequencyMap.size;
   const uniquePct = nonNullCount > 0 ? Number(((uniqueCount / nonNullCount) * 100).toFixed(2)) : 0;
 
-  // Sample values: up to 4 distinct representative values
+  // 3 clean sample values
   const sampleValues: string[] = [];
   for (const key of frequencyMap.keys()) {
-    sampleValues.push(key.length > 48 ? `${key.slice(0, 45)}...` : key);
-    if (sampleValues.length >= 4) break;
+    sampleValues.push(key.length > 44 ? `${key.slice(0, 41)}...` : key);
+    if (sampleValues.length >= 3) break;
   }
 
   if (nonNullCount === 0) {
     return {
       name: columnName,
-      inferredType: 'Text',
+      inferredType: 'Free Text',
       nonNullCount: 0,
       missingCount,
       missingPct,
       uniqueCount: 0,
       uniquePct: 0,
+      cardinalityFlag: null,
       sampleValues: [],
     };
   }
 
-  // Test Boolean
-  let strictBoolCount = 0;
-  let looseBoolCount = 0;
-  for (const s of nonNullStrings) {
-    const lower = s.toLowerCase();
-    if (STRICT_BOOLEAN_TOKENS.has(lower)) strictBoolCount++;
-    if (BOOLEAN_TOKENS.has(lower)) looseBoolCount++;
-  }
-
   const isBoolean =
     uniqueCount <= 2 &&
-    (strictBoolCount / nonNullCount >= 0.95 ||
-      (looseBoolCount / nonNullCount >= 0.98 &&
-        /(^is_|^has_|flag|active|enabled|churn|returned|bool)/i.test(columnName)));
+    (nativeBoolCount / nonNullCount >= 0.95 ||
+      strictBoolCount / nonNullCount >= 0.95 ||
+      (binaryBoolCount / nonNullCount >= 0.98 &&
+        /(^is_|^has_|flag|active|enabled|churn|returned|bool|survived|default)/i.test(columnName)));
 
-  // Test Date/Time
-  let dateMatches = 0;
-  const parsedTimestamps: number[] = [];
-  for (const s of nonNullStrings) {
-    if (isLikelyDateString(s)) {
-      dateMatches++;
-      parsedTimestamps.push(Date.parse(s));
-    }
-  }
-  const isDate = dateMatches / nonNullCount >= 0.85;
-
-  // Test Numeric
-  const parsedNumbers: number[] = [];
-  for (const s of nonNullStrings) {
-    const num = parseNumericToken(s);
-    if (num !== null) parsedNumbers.push(num);
-  }
+  const isDate = !isBoolean && dateMatches / nonNullCount >= 0.85;
   const isNumeric = !isBoolean && !isDate && parsedNumbers.length / nonNullCount >= 0.88;
 
-  // Distinguish Categorical vs Text
-  const lengths = nonNullStrings.map((s) => s.length);
-  const avgLength = lengths.reduce((a, b) => a + b, 0) / lengths.length;
-  const maxLength = Math.max(...lengths);
-  const hasSpacesCount = nonNullStrings.filter((s) => s.includes(' ') && s.length > 22).length;
+  const avgLength = lengthSum / nonNullCount;
 
   let inferredType: InferredDataType;
   if (isBoolean) {
@@ -199,14 +260,30 @@ function inferColumnProfile(columnName: string, rawValues: unknown[], totalRows:
     inferredType = 'Numeric';
   } else if (
     avgLength > 34 ||
-    (hasSpacesCount / nonNullCount > 0.45 && uniquePct > 50) ||
+    (longSpaceCount / nonNullCount > 0.45 && uniquePct > 50) ||
     (uniqueCount > 40 && uniquePct > 75 && avgLength > 14)
   ) {
-    inferredType = 'Text';
-  } else if (uniqueCount <= 30 || uniquePct <= 35) {
+    inferredType = 'Free Text';
+  } else if (uniqueCount <= 35 || uniquePct <= 38) {
     inferredType = 'Categorical';
   } else {
-    inferredType = 'Text';
+    inferredType = 'Free Text';
+  }
+
+  let cardinalityFlag: CardinalityFlag = null;
+  if (nonNullCount >= 2 && uniqueCount === 1) {
+    cardinalityFlag = 'constant';
+  } else if (nonNullCount >= 2 && uniqueCount === nonNullCount) {
+    const looksLikeIdName = /(^id$|_id$|id$|^uuid|key|code|serial|account|order_no|invoice)/i.test(
+      columnName
+    );
+    const allIntegers =
+      inferredType === 'Numeric' &&
+      parsedNumbers.length === nonNullCount &&
+      parsedNumbers.every((n) => Number.isInteger(n));
+    if (inferredType !== 'Numeric' || allIntegers || looksLikeIdName) {
+      cardinalityFlag = 'id';
+    }
   }
 
   const profile: ColumnProfile = {
@@ -217,6 +294,7 @@ function inferColumnProfile(columnName: string, rawValues: unknown[], totalRows:
     missingPct,
     uniqueCount,
     uniquePct,
+    cardinalityFlag,
     sampleValues,
   };
 
@@ -225,20 +303,27 @@ function inferColumnProfile(columnName: string, rawValues: unknown[], totalRows:
   } else if (inferredType === 'Categorical' || inferredType === 'Boolean') {
     profile.topCategories = Array.from(frequencyMap.entries())
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 4)
+      .slice(0, 3)
       .map(([value, count]) => ({
         value,
         count,
         percentage: Number(((count / nonNullCount) * 100).toFixed(1)),
       }));
   } else if (inferredType === 'Date/Time' && parsedTimestamps.length > 0) {
-    const minTs = Math.min(...parsedTimestamps);
-    const maxTs = Math.max(...parsedTimestamps);
+    let minTs = parsedTimestamps[0];
+    let maxTs = parsedTimestamps[0];
+    for (let i = 1; i < parsedTimestamps.length; i++) {
+      if (parsedTimestamps[i] < minTs) minTs = parsedTimestamps[i];
+      if (parsedTimestamps[i] > maxTs) maxTs = parsedTimestamps[i];
+    }
+    const spanDays = Math.max(0, Math.round((maxTs - minTs) / 86400000));
     profile.dateStats = {
       minDate: new Date(minTs).toISOString().slice(0, 10),
       maxDate: new Date(maxTs).toISOString().slice(0, 10),
+      spanDays,
+      spanLabel: formatDateSpanLabel(spanDays),
     };
-  } else if (inferredType === 'Text') {
+  } else if (inferredType === 'Free Text') {
     profile.textStats = {
       avgLength: Math.round(avgLength),
       maxLength,
@@ -248,14 +333,21 @@ function inferColumnProfile(columnName: string, rawValues: unknown[], totalRows:
   return profile;
 }
 
-function normalizeRowToStrings(row: RawRow, headers: string[], maxCellLen = 140): Record<string, string> {
+function normalizeRowToStrings(
+  row: RawRow,
+  headers: string[],
+  maxCellLen = 160
+): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const h of headers) {
+  for (let i = 0; i < headers.length; i++) {
+    const h = headers[i];
     const val = row[h];
     if (isMissingValue(val)) {
       out[h] = '';
-    } else if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    } else if (val instanceof Date) {
       out[h] = val.toISOString().slice(0, 10);
+    } else if (typeof val === 'boolean') {
+      out[h] = val ? 'True' : 'False';
     } else {
       const str = String(val).trim();
       out[h] = str.length > maxCellLen ? `${str.slice(0, maxCellLen - 3)}...` : str;
@@ -266,62 +358,108 @@ function normalizeRowToStrings(row: RawRow, headers: string[], maxCellLen = 140)
 
 export function buildDatasetProfile(params: {
   rows: RawRow[];
+  explicitHeaders?: string[];
   fileName: string;
   fileSizeBytes: number;
-  fileFormat: 'CSV' | 'XLSX' | 'XLS' | 'SAMPLE';
+  fileFormat: 'CSV' | 'XLSX' | 'XLS';
   sheetName?: string;
+  availableSheets?: string[];
 }): DatasetProfile {
-  const { rows, fileName, fileSizeBytes, fileFormat, sheetName } = params;
+  const startMs = performance.now();
+  const {
+    rows,
+    explicitHeaders,
+    fileName,
+    fileSizeBytes,
+    fileFormat,
+    sheetName,
+    availableSheets,
+  } = params;
 
   if (!rows || rows.length === 0) {
-    throw new Error('The uploaded file contains no data rows. Please check the file and try again.');
+    throw new Error(
+      'The uploaded file contains no data rows. Please ensure it includes headers and at least 2 rows of data.'
+    );
   }
 
-  // Collect ordered union of non-empty headers
+  // Collect ordered non-empty headers
   const headerSet = new Set<string>();
-  for (const row of rows.slice(0, 50)) {
-    for (const key of Object.keys(row)) {
+  if (explicitHeaders && explicitHeaders.length > 0) {
+    for (const key of explicitHeaders) {
       const trimmedKey = key.trim();
-      if (trimmedKey && !trimmedKey.startsWith('__EMPTY')) {
+      if (trimmedKey && trimmedKey !== '__parsed_extra' && !trimmedKey.startsWith('__EMPTY')) {
         headerSet.add(key);
       }
     }
-  }
-
-  // Fallback if all headers were auto-generated
-  if (headerSet.size === 0) {
-    for (const key of Object.keys(rows[0])) {
-      headerSet.add(key);
+  } else {
+    for (const row of rows.slice(0, 50)) {
+      for (const key of Object.keys(row)) {
+        const trimmedKey = key.trim();
+        if (trimmedKey && trimmedKey !== '__parsed_extra' && !trimmedKey.startsWith('__EMPTY')) {
+          headerSet.add(key);
+        }
+      }
     }
   }
 
   const headers = Array.from(headerSet);
   if (headers.length === 0) {
-    throw new Error('No column headers could be detected in this file.');
+    throw new Error(
+      'No column headers were detected in the first row. Please ensure row 1 contains valid column names.'
+    );
   }
 
-  // Filter completely empty rows
-  const validRows = rows.filter((row) =>
-    headers.some((h) => !isMissingValue(row[h]))
-  );
+  // Filter completely blank rows
+  const validRows: RawRow[] = [];
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    let hasValue = false;
+    for (let c = 0; c < headers.length; c++) {
+      if (!isMissingValue(row[headers[c]])) {
+        hasValue = true;
+        break;
+      }
+    }
+    if (hasValue) {
+      validRows.push(row);
+    }
+  }
 
   if (validRows.length === 0) {
-    throw new Error('All rows in the uploaded file appear to be empty.');
+    throw new Error('All rows in the uploaded dataset appear to be empty.');
+  }
+
+  if (validRows.length < 2) {
+    throw new Error(
+      `The dataset${sheetName ? ` (worksheet "${sheetName}")` : ''} contains only ${validRows.length} data row. At least 2 data rows are required for profiling and modeling.`
+    );
   }
 
   const totalRows = validRows.length;
   const totalColumns = headers.length;
 
-  // Duplicate row detection
+  // Single-pass duplicate detection + column slice extraction
+  const columnSlices: unknown[][] = headers.map(() => new Array(totalRows));
   const seenSignatures = new Set<string>();
   let duplicateRowCount = 0;
-  for (const row of validRows) {
-    const sig = headers
-      .map((h) => {
-        const v = row[h];
-        return isMissingValue(v) ? '' : String(v).trim();
-      })
-      .join('\u001f');
+
+  for (let r = 0; r < totalRows; r++) {
+    const row = validRows[r];
+    const sigParts = new Array<string>(totalColumns);
+
+    for (let c = 0; c < totalColumns; c++) {
+      const val = row[headers[c]];
+      columnSlices[c][r] = val;
+      if (isMissingValue(val)) {
+        sigParts[c] = '\u0000';
+      } else if (val instanceof Date) {
+        sigParts[c] = val.toISOString();
+      } else {
+        sigParts[c] = String(val).trim();
+      }
+    }
+
+    const sig = sigParts.join('\u001f');
     if (seenSignatures.has(sig)) {
       duplicateRowCount++;
     } else {
@@ -331,20 +469,23 @@ export function buildDatasetProfile(params: {
 
   const duplicateRowPct = Number(((duplicateRowCount / totalRows) * 100).toFixed(2));
 
-  // Column profiling
-  const columns: ColumnProfile[] = headers.map((header) => {
-    const colValues = validRows.map((r) => r[header]);
-    return inferColumnProfile(header, colValues, totalRows);
-  });
+  // Deep Column-by-Column Profiler
+  const columns: ColumnProfile[] = new Array(totalColumns);
+  let totalMissingCells = 0;
 
-  const totalMissingCells = columns.reduce((sum, col) => sum + col.missingCount, 0);
+  for (let c = 0; c < totalColumns; c++) {
+    const colProfile = inferColumnProfile(headers[c], columnSlices[c], totalRows);
+    columns[c] = colProfile;
+    totalMissingCells += colProfile.missingCount;
+  }
+
   const totalCells = totalRows * totalColumns;
   const completenessPct =
     totalCells > 0
       ? Number((((totalCells - totalMissingCells) / totalCells) * 100).toFixed(2))
       : 100;
 
-  // Transparent Data Health Score (0-100): penalizes missingness, duplicate rows, and severe outlier columns
+  // Transparent Data Health Score (0-100)
   const duplicatePenalty = Math.min(20, duplicateRowPct * 1.5);
   const highMissingColumns = columns.filter((c) => c.missingPct >= 15).length;
   const emptyColumns = columns.filter((c) => c.nonNullCount === 0).length;
@@ -355,14 +496,18 @@ export function buildDatasetProfile(params: {
     completenessPct - duplicatePenalty - highMissingColumns * 2.5 - emptyColumns * 6 - outlierCols * 1.5;
   const dataHealthScore = Math.max(0, Math.min(100, Math.round(rawHealth)));
 
-  const previewRows = validRows.slice(0, 5).map((r) => normalizeRowToStrings(r, headers, 160));
+  // First 10 rows for visual preview table
+  const previewRows = validRows.slice(0, 10).map((r) => normalizeRowToStrings(r, headers, 160));
   const sampleRowsForAI = validRows.slice(0, 10).map((r) => normalizeRowToStrings(r, headers, 100));
+
+  const profilingDurationMs = Math.max(1, Math.round(performance.now() - startMs));
 
   return {
     fileName,
     fileSizeBytes,
     fileFormat,
     sheetName,
+    availableSheets,
     totalRows,
     totalColumns,
     duplicateRowCount,
@@ -370,6 +515,7 @@ export function buildDatasetProfile(params: {
     totalMissingCells,
     completenessPct,
     dataHealthScore,
+    profilingDurationMs,
     columns,
     previewRows,
     sampleRowsForAI,
@@ -398,6 +544,7 @@ export function createAiPayload(
 
   return {
     fileName: profile.fileName,
+    sheetName: profile.sheetName,
     totalRows: profile.totalRows,
     totalColumns: profile.totalColumns,
     duplicateRowCount: profile.duplicateRowCount,
@@ -407,7 +554,62 @@ export function createAiPayload(
   };
 }
 
-export async function parseUploadedFile(file: File): Promise<DatasetProfile> {
+export function parseExcelSheetProfile(
+  session: ParsedWorkbookSession,
+  sheetName: string
+): DatasetProfile {
+  const worksheet = session.workbook.Sheets[sheetName];
+  if (!worksheet || !worksheet['!ref']) {
+    throw new Error(`Worksheet "${sheetName}" is empty and contains no cells.`);
+  }
+
+  // Extract raw row matrix first to verify row 1 contains real headers
+  const matrix = XLSX.utils.sheet_to_json<unknown[]>(worksheet, {
+    header: 1,
+    defval: null,
+    raw: true,
+  });
+
+  if (!matrix || matrix.length === 0) {
+    throw new Error(`Worksheet "${sheetName}" contains no rows.`);
+  }
+
+  const headerRow = matrix[0] ?? [];
+  const hasAnyHeader = headerRow.some((cell) => !isMissingValue(cell));
+  if (!hasAnyHeader) {
+    throw new Error(
+      `No column headers were found in row 1 of worksheet "${sheetName}". Please add column titles to the first row.`
+    );
+  }
+
+  const rawRows = XLSX.utils.sheet_to_json<RawRow>(worksheet, {
+    defval: null,
+    raw: true,
+  });
+
+  // Normalize trimmed header keys across Excel rows
+  const sanitizedRows: RawRow[] = rawRows.map((row) => {
+    const clean: RawRow = {};
+    for (const [k, v] of Object.entries(row)) {
+      const trimmedKey = k.trim();
+      if (trimmedKey && !trimmedKey.startsWith('__EMPTY')) {
+        clean[trimmedKey] = v;
+      }
+    }
+    return clean;
+  });
+
+  return buildDatasetProfile({
+    rows: sanitizedRows,
+    fileName: session.fileName,
+    fileSizeBytes: session.fileSizeBytes,
+    fileFormat: session.fileFormat,
+    sheetName,
+    availableSheets: session.sheetNames,
+  });
+}
+
+export async function parseUploadedFile(file: File): Promise<ParsedUploadResult> {
   const lowerName = file.name.toLowerCase();
   const isCsv = lowerName.endsWith('.csv');
   const isXlsx = lowerName.endsWith('.xlsx');
@@ -415,41 +617,77 @@ export async function parseUploadedFile(file: File): Promise<DatasetProfile> {
 
   if (!isCsv && !isXlsx && !isXls) {
     throw new Error(
-      `Unsupported file format ("${file.name}"). Please upload a .csv, .xlsx, or .xls file.`
+      `Unsupported file format ("${file.name}"). Only .csv, .xlsx, and .xls files are supported.`
     );
   }
 
   if (file.size === 0) {
-    throw new Error('The selected file is empty (0 bytes). Please choose a valid dataset.');
+    throw new Error('The uploaded file is empty (0 bytes). Please choose a valid dataset.');
   }
 
   if (file.size > 50 * 1024 * 1024) {
-    throw new Error('File exceeds the 50 MB client-side profiling limit. Please upload a smaller extract.');
+    throw new Error(
+      'File exceeds the 50 MB client-side profiling limit. Please upload a smaller extract.'
+    );
   }
 
   if (isCsv) {
-    return new Promise<DatasetProfile>((resolve, reject) => {
+    const headSample = await file.slice(0, 2048).text();
+    if (!headSample.trim()) {
+      throw new Error('The uploaded CSV file contains only whitespace and no data.');
+    }
+    if (headSample.includes('\u0000')) {
+      throw new Error(
+        'This file appears to contain binary content rather than valid CSV text.'
+      );
+    }
+
+    return new Promise<ParsedUploadResult>((resolve, reject) => {
       Papa.parse<RawRow>(file, {
         header: true,
-        skipEmptyLines: 'greedy',
-        dynamicTyping: false,
+        skipEmptyLines: true,
+        dynamicTyping: true,
+        transformHeader: (header: string) => header.replace(/^\uFEFF/, '').trim(),
         complete: (results) => {
-          if (results.errors.length > 0 && (!results.data || results.data.length === 0)) {
+          const fields = results.meta?.fields ?? [];
+          const validHeaders = fields.filter((f) => f && f.trim().length > 0);
+
+          if (validHeaders.length === 0) {
             reject(
               new Error(
-                `Failed to parse CSV: ${results.errors[0].message || 'Malformed CSV structure.'}`
+                'No column headers were detected in row 1 of this CSV file. Please verify your header row.'
               )
             );
             return;
           }
+
+          if (results.errors.length > 0 && (!results.data || results.data.length === 0)) {
+            reject(
+              new Error(
+                `Unable to parse CSV: ${results.errors[0].message || 'Malformed CSV structure.'}`
+              )
+            );
+            return;
+          }
+
+          if (!results.data || results.data.length < 2) {
+            reject(
+              new Error(
+                `This CSV file has ${results.data?.length ?? 0} data row(s). At least 2 data rows are required for profiling.`
+              )
+            );
+            return;
+          }
+
           try {
             const profile = buildDatasetProfile({
               rows: results.data,
+              explicitHeaders: validHeaders,
               fileName: file.name,
               fileSizeBytes: file.size,
               fileFormat: 'CSV',
             });
-            resolve(profile);
+            resolve({ profile, workbookSession: null });
           } catch (err) {
             reject(err);
           }
@@ -467,28 +705,30 @@ export async function parseUploadedFile(file: File): Promise<DatasetProfile> {
   try {
     workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
   } catch {
-    throw new Error('Unable to parse Excel workbook. Please verify the file is not corrupted or password-protected.');
+    throw new Error(
+      'Unable to parse Excel workbook. Please verify the file is not corrupted or password-protected.'
+    );
   }
 
-  const firstSheetName = workbook.SheetNames[0];
-  if (!firstSheetName) {
+  if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
     throw new Error('The Excel workbook does not contain any worksheets.');
   }
 
-  const worksheet = workbook.Sheets[firstSheetName];
-  const rows = XLSX.utils.sheet_to_json<RawRow>(worksheet, {
-    defval: '',
-    raw: false,
-    dateNF: 'yyyy-mm-dd',
-  });
-
-  return buildDatasetProfile({
-    rows,
+  const session: ParsedWorkbookSession = {
     fileName: file.name,
     fileSizeBytes: file.size,
     fileFormat: isXlsx ? 'XLSX' : 'XLS',
-    sheetName: firstSheetName,
-  });
+    workbook,
+    sheetNames: workbook.SheetNames,
+  };
+
+  const firstSheetName = workbook.SheetNames[0];
+  const profile = parseExcelSheetProfile(session, firstSheetName);
+
+  return {
+    profile,
+    workbookSession: session,
+  };
 }
 
 export function formatFileSize(bytes: number): string {
