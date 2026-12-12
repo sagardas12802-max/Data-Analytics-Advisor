@@ -7,7 +7,7 @@ import {
   Send,
   UploadCloud,
 } from 'lucide-react';
-import { analyzeDocumentFile, askDocumentQuestion } from '../services/advisorApi';
+import { analyzeDocumentFile, askDocumentQuestion } from '../services/geminiService';
 import { DocQaMessage, DocumentAnalysisResult } from '../types/analytics';
 import { formatFileSize } from '../utils/dataProfiler';
 

@@ -36,7 +36,7 @@ export const AdvisoryLoadingState: React.FC<{ sectionLabel: string }> = ({
           Generating {sectionLabel}...
         </h2>
         <p className="text-xs text-slate-500 mt-0.5">
-          Running ultra-fast schema analysis via Gemini Flash Lite.
+          Running ultra-fast schema analysis via Gemini 2.5 Flash.
         </p>
       </div>
     </div>

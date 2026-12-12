@@ -22,7 +22,7 @@ import { LiveTranslationView } from './components/LiveTranslationView';
 import { PrintableReport } from './components/PrintableReport';
 import { Sidebar } from './components/Sidebar';
 import { UploadWorkspace } from './components/UploadWorkspace';
-import { requestAdvisoryReport } from './services/advisorApi';
+import { requestAdvisoryReport } from './services/geminiService';
 import {
   AdvisoryReport,
   DatasetProfile,

@@ -9,6 +9,10 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react';
+import {
+  connectLiveTranslationSession,
+  LiveTranslationSession,
+} from '../services/geminiService';
 
 interface TranscriptEntry {
   id: string;
@@ -78,7 +82,7 @@ export const LiveTranslationView: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [entries, setEntries] = useState<TranscriptEntry[]>([]);
 
-  const wsRef = useRef<WebSocket | null>(null);
+  const sessionRef = useRef<LiveTranslationSession | null>(null);
   const inputCtxRef = useRef<AudioContext | null>(null);
   const outputCtxRef = useRef<AudioContext | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -155,13 +159,9 @@ export const LiveTranslationView: React.FC = () => {
       void outputCtxRef.current.close().catch(() => {});
       outputCtxRef.current = null;
     }
-    if (wsRef.current) {
-      try {
-        wsRef.current.close();
-      } catch {
-        // Ignore
-      }
-      wsRef.current = null;
+    if (sessionRef.current) {
+      sessionRef.current.close();
+      sessionRef.current = null;
     }
     setStatus('idle');
     setIsMuted(false);
@@ -227,50 +227,21 @@ export const LiveTranslationView: React.FC = () => {
       inputCtxRef.current = inputCtx;
       outputCtxRef.current = outputCtx;
 
-      const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      const wsUrl = `${protocol}://${window.location.host}/ws/translate?targetLang=${encodeURIComponent(
-        targetLang
-      )}&voiceName=${encodeURIComponent(voiceName)}`;
-      const ws = new WebSocket(wsUrl);
-      wsRef.current = ws;
-
-      ws.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(event.data) as {
-            type?: string;
-            text?: string;
-            data?: string;
-            message?: string;
-          };
-          if (msg.type === 'ready') {
-            setStatus('live');
-          } else if (msg.type === 'inputTranscript' && msg.text) {
-            appendTranscript('input', msg.text);
-          } else if (msg.type === 'outputTranscript' && msg.text) {
-            appendTranscript('output', msg.text);
-          } else if (msg.type === 'audio' && msg.data) {
-            schedulePcmPlayback(msg.data);
-          } else if (msg.type === 'interrupted') {
-            stopPlaybackQueue();
-          } else if (msg.type === 'error') {
-            setError(msg.message || 'Live translation encountered an error.');
-            cleanupSession();
-          } else if (msg.type === 'closed') {
-            cleanupSession();
-          }
-        } catch {
-          // Ignore malformed WS messages
-        }
-      };
-
-      ws.onerror = () => {
-        setError('Unable to establish live audio WebSocket connection.');
-        cleanupSession();
-      };
-
-      ws.onclose = () => {
-        cleanupSession();
-      };
+      const session = await connectLiveTranslationSession({
+        targetLang,
+        voiceName,
+        onReady: () => setStatus('live'),
+        onInputTranscript: (text) => appendTranscript('input', text),
+        onOutputTranscript: (text) => appendTranscript('output', text),
+        onAudioChunk: (data) => schedulePcmPlayback(data),
+        onInterrupted: () => stopPlaybackQueue(),
+        onError: (msg) => {
+          setError(msg || 'Live translation encountered an error.');
+          cleanupSession();
+        },
+        onClosed: () => cleanupSession(),
+      });
+      sessionRef.current = session;
 
       const source = inputCtx.createMediaStreamSource(stream);
       const processor = inputCtx.createScriptProcessor(4096, 1, 1);
@@ -278,12 +249,12 @@ export const LiveTranslationView: React.FC = () => {
       processorRef.current = processor;
 
       processor.onaudioprocess = (e) => {
-        const socket = wsRef.current;
-        if (!socket || socket.readyState !== WebSocket.OPEN || isMutedRef.current) {
+        const activeSession = sessionRef.current;
+        if (!activeSession || isMutedRef.current) {
           return;
         }
         const pcmBase64 = float32ToPcm16Base64(e.inputBuffer.getChannelData(0));
-        socket.send(JSON.stringify({ audio: pcmBase64 }));
+        activeSession.sendAudioChunk(pcmBase64);
       };
 
       source.connect(processor);
