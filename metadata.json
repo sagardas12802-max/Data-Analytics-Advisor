@@ -1,6 +1,6 @@
 {
   "name": "AI-Powered Data Analytics Advisor",
   "description": "Instant client-side dataset profiling paired with dynamic Gemini AI recommendations for preprocessing, analytical objectives, ranked ML algorithms, statistical testing, and business impact.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

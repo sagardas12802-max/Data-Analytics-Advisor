@@ -95,8 +95,10 @@ export function buildMarkdownReport(
     if (rec) {
       const sortedAlgos = [...rec.rankedAlgorithms].sort((a, b) => a.rank - b.rank);
       for (const algo of sortedAlgos) {
-        lines.push(`#### #${algo.rank}${algo.rank === 1 ? ' Best Choice' : ''}: ${algo.algorithmName}`);
-        lines.push(algo.whyItFits);
+        lines.push(`#### #${algo.rank}${algo.rank === 1 ? ' Recommended' : ''}: ${algo.algorithmName} (${algo.fitLabel})`);
+        for (const bullet of algo.whyItFits) {
+          lines.push(`- ${bullet}`);
+        }
         lines.push(`- **Pros:** ${algo.pros}`);
         lines.push(`- **Cons:** ${algo.cons}`);
         lines.push('');
@@ -218,8 +220,8 @@ export function downloadHtmlReport(
             ${sorted
               .map(
                 (algo) => `<div class="algo ${algo.rank === 1 ? 'rank1' : ''}">
-                <div class="block-head"><strong>#${algo.rank}${algo.rank === 1 ? ' Best Choice' : ''}: ${escapeHtml(algo.algorithmName)}</strong></div>
-                <p>${escapeHtml(algo.whyItFits)}</p>
+                <div class="block-head"><strong>#${algo.rank}${algo.rank === 1 ? ' Recommended' : ''}: ${escapeHtml(algo.algorithmName)}</strong> · ${escapeHtml(algo.fitLabel)}</div>
+                <ul>${algo.whyItFits.map((w) => `<li>${escapeHtml(w)}</li>`).join('')}</ul>
                 <p class="meta"><strong>Pros:</strong> ${escapeHtml(algo.pros)} · <strong>Cons:</strong> ${escapeHtml(algo.cons)}</p>
               </div>`
               )

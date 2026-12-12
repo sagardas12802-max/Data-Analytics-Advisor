@@ -17,7 +17,7 @@ export const PrintableReport: React.FC<PrintableReportProps> = ({ profile, repor
     <div className="hidden print-only bg-white text-slate-900 text-sm leading-relaxed">
       <header className="pb-4 border-b-2 border-slate-900">
         <h1 className="text-2xl font-bold text-slate-900">
-          AI-Powered Data Analytics Advisory Report
+          DataPulse AI — Analytics Advisory Report
         </h1>
         <div className="mt-1.5 text-xs text-slate-600 tabular-nums">
           Dataset: <span className="font-mono font-semibold text-slate-900">{profile.fileName}</span>{' '}
@@ -25,10 +25,9 @@ export const PrintableReport: React.FC<PrintableReportProps> = ({ profile, repor
         </div>
       </header>
 
-      {/* Section 1: Data Health Summary */}
       <section className="mt-6">
         <h2 className="text-base font-bold text-slate-900 pb-1.5 border-b border-slate-200">
-          1. Data Health Summary
+          1. Overview &amp; Data Health
         </h2>
         <div className="mt-3 grid grid-cols-4 gap-3 tabular-nums">
           <div className="border border-slate-200 rounded p-2.5">
@@ -40,13 +39,13 @@ export const PrintableReport: React.FC<PrintableReportProps> = ({ profile, repor
             <div className="text-lg font-bold">{profile.totalColumns}</div>
           </div>
           <div className="border border-slate-200 rounded p-2.5">
-            <div className="text-[11px] text-slate-500">Data Health Score</div>
-            <div className="text-lg font-bold">{profile.dataHealthScore}%</div>
+            <div className="text-[11px] text-slate-500">Completeness</div>
+            <div className="text-lg font-bold">{profile.completenessPct}%</div>
           </div>
           <div className="border border-slate-200 rounded p-2.5">
-            <div className="text-[11px] text-slate-500">Missing Cells</div>
+            <div className="text-[11px] text-slate-500">Duplicate Rows</div>
             <div className="text-lg font-bold">
-              {profile.totalMissingCells.toLocaleString('en-US')}
+              {profile.duplicateRowCount.toLocaleString('en-US')}
             </div>
           </div>
         </div>
@@ -65,14 +64,14 @@ export const PrintableReport: React.FC<PrintableReportProps> = ({ profile, repor
             {profile.columns.map((col) => {
               let stats = '—';
               if (col.numericStats) {
-                stats = `Range ${formatNumber(col.numericStats.min)} to ${formatNumber(col.numericStats.max)} · Avg ${formatNumber(col.numericStats.mean)}`;
+                stats = `${formatNumber(col.numericStats.min)} – ${formatNumber(col.numericStats.max)} · Mean ${formatNumber(col.numericStats.mean)}`;
               } else if (col.topCategories?.length) {
                 stats = col.topCategories
                   .slice(0, 2)
                   .map((c) => `${c.value} (${c.percentage}%)`)
                   .join(', ');
               } else if (col.dateStats) {
-                stats = `${col.dateStats.minDate} to ${col.dateStats.maxDate}`;
+                stats = `${col.dateStats.minDate} → ${col.dateStats.maxDate}`;
               } else if (col.textStats) {
                 stats = `Avg ${col.textStats.avgLength} chars`;
               }
@@ -94,7 +93,7 @@ export const PrintableReport: React.FC<PrintableReportProps> = ({ profile, repor
         <>
           <section className="mt-6 print-break-before">
             <h2 className="text-base font-bold text-slate-900 pb-1.5 border-b border-slate-200">
-              2. Executive Overview &amp; Data Cleanup Plan
+              2. Data Cleanup Plan
             </h2>
             <p className="mt-2 text-xs text-slate-800">{report.datasetSummary}</p>
             <div className="mt-3 space-y-2">
@@ -119,7 +118,7 @@ export const PrintableReport: React.FC<PrintableReportProps> = ({ profile, repor
 
           <section className="mt-6 print-break-before">
             <h2 className="text-base font-bold text-slate-900 pb-1.5 border-b border-slate-200">
-              3. Business Goals &amp; Ranked ML Models
+              3. Goals &amp; ML Model Rankings
             </h2>
             <div className="mt-3 space-y-4">
               {report.analyticalObjectives.map((obj, idx) => {
@@ -135,10 +134,10 @@ export const PrintableReport: React.FC<PrintableReportProps> = ({ profile, repor
                       </h3>
                       <p className="text-xs text-slate-700 mt-0.5">{obj.businessQuestion}</p>
                       <div className="mt-1 text-xs text-slate-600">
+                        <strong>Inputs:</strong>{' '}
+                        <span className="font-mono">{obj.inputVariables.join(', ')}</span> →{' '}
                         <strong>Target:</strong>{' '}
-                        <span className="font-mono">{obj.targetVariable}</span> ·{' '}
-                        <strong>Key Factors:</strong>{' '}
-                        <span className="font-mono">{obj.inputVariables.join(', ')}</span>
+                        <span className="font-mono">{obj.targetVariable}</span>
                       </div>
                     </div>
 
@@ -146,15 +145,19 @@ export const PrintableReport: React.FC<PrintableReportProps> = ({ profile, repor
                       <div
                         key={algo.rank}
                         className={`border rounded p-2.5 print-break-inside-avoid ${
-                          algo.rank === 1 ? 'bg-blue-50/70 border-blue-300' : 'border-slate-200'
+                          algo.rank === 1 ? 'bg-emerald-50/70 border-emerald-400' : 'border-slate-200'
                         }`}
                       >
                         <div className="text-xs font-bold text-slate-900">
                           #{algo.rank}
-                          {algo.rank === 1 ? ' Best Choice' : ''}: {algo.algorithmName}
+                          {algo.rank === 1 ? ' Recommended' : ''}: {algo.algorithmName} ({algo.fitLabel})
                         </div>
-                        <p className="mt-1 text-xs text-slate-800">{algo.whyItFits}</p>
-                        <p className="mt-0.5 text-[11px] text-slate-600">
+                        <ul className="mt-1 list-disc pl-4 text-xs text-slate-800 space-y-0.5">
+                          {algo.whyItFits.map((w, i) => (
+                            <li key={i}>{w}</li>
+                          ))}
+                        </ul>
+                        <p className="mt-1 text-[11px] text-slate-600">
                           <strong>Pros:</strong> {algo.pros} · <strong>Cons:</strong> {algo.cons}
                         </p>
                       </div>
@@ -167,7 +170,7 @@ export const PrintableReport: React.FC<PrintableReportProps> = ({ profile, repor
 
           <section className="mt-6 print-break-before">
             <h2 className="text-base font-bold text-slate-900 pb-1.5 border-b border-slate-200">
-              4. Statistical Checks &amp; Business Impact
+              4. Stats &amp; Business Impact
             </h2>
             <div className="mt-3 space-y-2">
               {report.statisticalTechniques.map((t, idx) => (
@@ -198,7 +201,7 @@ export const PrintableReport: React.FC<PrintableReportProps> = ({ profile, repor
                 ))}
               </ul>
 
-              <div className="font-bold text-slate-900 pt-2">Watch-Outs &amp; Risks</div>
+              <div className="font-bold text-slate-900 pt-2">Limitations &amp; Risks</div>
               <ul className="list-disc pl-5 space-y-1">
                 {report.businessImpactAndRisks.limitationsAndRisks.map((r, idx) => (
                   <li key={idx}>{r}</li>

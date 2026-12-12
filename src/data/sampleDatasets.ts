@@ -226,26 +226,26 @@ function generateSalesForecastingRows(): RawRow[] {
 export const SAMPLE_DATASETS: SampleDatasetDescriptor[] = [
   {
     id: 'customer-churn',
-    buttonLabel: 'Sample 1: Customer Churn',
-    title: 'Customer Churn & Retention',
-    fileName: 'customer_churn_sample.csv',
-    domain: 'Customer Retention',
+    buttonLabel: 'Customer Churn',
+    title: 'Customer Churn',
+    fileName: 'customer_churn_demo.csv',
+    domain: 'Retention & Subscriptions',
     description:
       'Subscriber tenure, monthly spend, support tickets, email engagement, and churn status with missing values and duplicates.',
     rowCountLabel: '200 rows',
-    columnCountLabel: '15 columns',
+    columnCountLabel: '15 cols',
     generateRows: generateCustomerChurnRows,
   },
   {
-    id: 'sales-forecasting',
-    buttonLabel: 'Sample 2: Sales Forecasting',
-    title: 'Weekly Sales Forecasting',
-    fileName: 'sales_forecasting_sample.csv',
-    domain: 'Revenue & Demand Planning',
+    id: 'retail-sales',
+    buttonLabel: 'Retail Sales',
+    title: 'Retail Sales',
+    fileName: 'retail_sales_demo.csv',
+    domain: 'Revenue & Demand',
     description:
       'Weekly regional sales, ad spend, promotional campaigns, web traffic, and revenue with seasonal surges and missing entries.',
     rowCountLabel: '182 rows',
-    columnCountLabel: '12 columns',
+    columnCountLabel: '12 cols',
     generateRows: generateSalesForecastingRows,
   },
 ];

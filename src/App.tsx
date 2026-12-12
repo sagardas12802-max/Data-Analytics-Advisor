@@ -1,27 +1,37 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw, SlidersHorizontal, Upload } from 'lucide-react';
 import {
-  AdvisoryDashboard,
+  ChevronDown,
+  Download,
+  FileCode2,
+  FileText,
+  Menu,
+  Printer,
+  RefreshCw,
+} from 'lucide-react';
+import {
   AdvisoryErrorState,
   AdvisoryLoadingState,
+  DataCleanupView,
+  GoalsVariablesView,
+  ModelRankingsView,
+  StatsImpactView,
 } from './components/AdvisorySections';
 import { DataProfileView } from './components/DataProfileView';
+import { DocumentAnalyzerView } from './components/DocumentAnalyzerView';
+import { LiveTranslationView } from './components/LiveTranslationView';
 import { PrintableReport } from './components/PrintableReport';
-import { StepProgressBar } from './components/StepProgressBar';
-import { TopBar } from './components/TopBar';
+import { Sidebar } from './components/Sidebar';
 import { UploadWorkspace } from './components/UploadWorkspace';
-import { SAMPLE_DATASETS, SampleDatasetDescriptor } from './data/sampleDatasets';
+import { SampleDatasetDescriptor } from './data/sampleDatasets';
 import { requestAdvisoryReport } from './services/advisorApi';
 import {
   AdvisoryReport,
-  AdvisoryTab,
-  AppStep,
   DatasetProfile,
+  WorkspaceSection,
 } from './types/analytics';
 import {
   buildDatasetProfile,
   createAiPayload,
-  formatFileSize,
   parseUploadedFile,
 } from './utils/dataProfiler';
 import {
@@ -29,11 +39,23 @@ import {
   downloadMarkdownReport,
 } from './utils/reportExporter';
 
+const SECTION_TITLES: Record<WorkspaceSection, string> = {
+  overview: 'Overview & Data Health',
+  cleanup: 'Data Cleanup Plan',
+  goals: 'Goals & Variables',
+  models: 'ML Model Rankings',
+  impact: 'Stats & Business Impact',
+  documents: 'Analyze Docs & Files',
+  translate: 'Live Speech-to-Speech Translation',
+};
+
 export default function App() {
   const [profile, setProfile] = useState<DatasetProfile | null>(null);
   const [report, setReport] = useState<AdvisoryReport | null>(null);
-  const [currentStep, setCurrentStep] = useState<AppStep>(1);
-  const [activeTab, setActiveTab] = useState<AdvisoryTab>('cleanup');
+  const [activeSection, setActiveSection] = useState<WorkspaceSection>('overview');
+
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const [isParsing, setIsParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
@@ -41,11 +63,11 @@ export default function App() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
 
-  const [showFocusPanel, setShowFocusPanel] = useState(false);
-  const [customFocusInput, setCustomFocusInput] = useState('');
+  const [moreExportOpen, setMoreExportOpen] = useState(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const quickUploadInputRef = useRef<HTMLInputElement>(null);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     return () => {
@@ -53,8 +75,25 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(event.target as Node)) {
+        setMoreExportOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMoreExportOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
   const runGeminiAnalysis = useCallback(
-    async (targetProfile: DatasetProfile, focus?: string) => {
+    async (targetProfile: DatasetProfile, bypassCache = false) => {
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -64,8 +103,11 @@ export default function App() {
       setReport(null);
 
       try {
-        const payload = createAiPayload(targetProfile, focus);
-        const result = await requestAdvisoryReport(payload, controller.signal);
+        const payload = createAiPayload(targetProfile);
+        const result = await requestAdvisoryReport(payload, {
+          signal: controller.signal,
+          bypassCache,
+        });
         if (!controller.signal.aborted) {
           setReport(result);
         }
@@ -88,12 +130,9 @@ export default function App() {
   const activateProfile = useCallback(
     (newProfile: DatasetProfile) => {
       setProfile(newProfile);
-      setCurrentStep(2);
-      setActiveTab('cleanup');
+      setActiveSection('overview');
       setParseError(null);
-      setCustomFocusInput('');
-      setShowFocusPanel(false);
-      void runGeminiAnalysis(newProfile);
+      void runGeminiAnalysis(newProfile, false);
     },
     [runGeminiAnalysis]
   );
@@ -134,7 +173,7 @@ export default function App() {
         activateProfile(parsedProfile);
       } catch (err) {
         setParseError(
-          err instanceof Error ? err.message : 'Unable to initialize sample dataset.'
+          err instanceof Error ? err.message : 'Unable to initialize demo dataset.'
         );
       } finally {
         setIsParsing(false);
@@ -142,17 +181,6 @@ export default function App() {
     },
     [activateProfile]
   );
-
-  const handleSelectStep = (step: AppStep) => {
-    if (step === 1) {
-      setCurrentStep(1);
-      setShowFocusPanel(false);
-      return;
-    }
-    if (profile) {
-      setCurrentStep(step);
-    }
-  };
 
   const handleQuickUploadChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -162,201 +190,272 @@ export default function App() {
     e.target.value = '';
   };
 
-  const handleFocusSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!profile) return;
-    setShowFocusPanel(false);
-    setCurrentStep(3);
-    void runGeminiAnalysis(profile, customFocusInput);
-  };
+  const isStandaloneTool = activeSection === 'documents' || activeSection === 'translate';
+
+  const responseBadgeText = report
+    ? report.fromCache
+      ? 'Cached · Instant'
+      : report.analysisDurationMs
+        ? `Analyzed in ${(report.analysisDurationMs / 1000).toFixed(1)}s`
+        : 'Analysis complete'
+    : isAnalyzing
+      ? 'Analyzing...'
+      : null;
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      <TopBar
-        hasDataset={Boolean(profile)}
-        currentStep={currentStep}
-        onSelectStep={handleSelectStep}
-        onLoadDefaultSample={() => handleSampleSelected(SAMPLE_DATASETS[0])}
-        onPrintReport={() => window.print()}
-        onDownloadMarkdown={() => profile && downloadMarkdownReport(profile, report)}
-        onDownloadHtml={() => profile && downloadHtmlReport(profile, report)}
-      />
-
-      {/* Step-by-Step Guided 3-Step Progress Bar */}
-      <StepProgressBar
-        currentStep={currentStep}
-        hasDataset={Boolean(profile)}
-        isAnalyzing={isAnalyzing}
-        hasReport={Boolean(report)}
-        onSelectStep={handleSelectStep}
-      />
-
-      {/* Hidden input for quick replacement upload */}
+    <div className="min-h-screen flex bg-[#F8FAFC] text-slate-900">
+      {/* Hidden input for sidebar quick dataset upload */}
       <input
         ref={quickUploadInputRef}
         type="file"
         accept=".csv,.xlsx,.xls"
         onChange={handleQuickUploadChange}
         className="sr-only"
-        aria-label="Upload a new spreadsheet"
+        aria-label="Upload new CSV or Excel dataset"
       />
 
-      {currentStep === 1 || !profile ? (
-        <UploadWorkspace
-          onFileSelected={handleFileSelected}
-          onSampleSelected={handleSampleSelected}
-          isParsing={isParsing}
-          parseError={parseError}
-          onDismissError={() => setParseError(null)}
-          hasExistingDataset={Boolean(profile)}
-          onBackToAnalysis={() => setCurrentStep(2)}
-        />
-      ) : (
-        <>
-          <div className="flex-1 no-print">
-            {/* Active File Context Bar */}
-            <div className="bg-white border-b border-slate-200">
-              <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
-                  <span className="text-xs font-medium text-slate-500">Active File:</span>
-                  <span className="font-mono text-xs sm:text-sm font-semibold text-slate-900 truncate max-w-[320px]">
-                    {profile.fileName}
-                  </span>
-                  <span className="text-slate-300" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="text-xs text-slate-500 tabular-nums">
-                    {profile.totalRows.toLocaleString('en-US')} rows · {profile.totalColumns} columns ·{' '}
-                    {formatFileSize(profile.fileSizeBytes)}
-                  </span>
-                </div>
+      {/* Left Collapsible Dark Slate Sidebar */}
+      <Sidebar
+        collapsed={sidebarCollapsed}
+        mobileOpen={mobileSidebarOpen}
+        onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
+        profile={profile}
+        report={report}
+        activeSection={activeSection}
+        onSelectSection={setActiveSection}
+        onTriggerUpload={() => quickUploadInputRef.current?.click()}
+        onSelectSample={handleSampleSelected}
+        isParsing={isParsing}
+      />
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+      {/* Main Content Canvas */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Sticky Action Bar */}
+        <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 no-print">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(true)}
+              aria-label="Open navigation sidebar"
+              className="lg:hidden p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors shrink-0"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+              {profile || isStandaloneTool
+                ? SECTION_TITLES[activeSection]
+                : 'AI-Powered Data Analytics Advisor'}
+            </h1>
+
+            {profile && !isStandaloneTool && responseBadgeText && (
+              <span
+                className={`hidden sm:inline-flex items-center px-2.5 py-0.5 text-[11px] font-medium rounded-full border tabular-nums shrink-0 ${
+                  report
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-slate-100 text-slate-600 border-slate-200'
+                }`}
+              >
+                {responseBadgeText}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {profile && !isStandaloneTool && (
+              <>
+                <button
+                  type="button"
+                  disabled={isAnalyzing}
+                  onClick={() => runGeminiAnalysis(profile, true)}
+                  title="Refresh AI recommendations"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${isAnalyzing ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span>Refresh</span>
+                </button>
+
+                {/* Primary Export PDF Report Split Action */}
+                <div className="relative inline-flex" ref={exportMenuRef}>
                   <button
                     type="button"
-                    onClick={() => setShowFocusPanel((prev) => !prev)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-l-lg transition-colors whitespace-nowrap"
                   >
-                    <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Ask Specific Goal</span>
+                    <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Export PDF Report</span>
                   </button>
-
                   <button
                     type="button"
-                    disabled={isAnalyzing}
-                    onClick={() => {
-                      setCurrentStep(3);
-                      void runGeminiAnalysis(profile, customFocusInput);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                    onClick={() => setMoreExportOpen((prev) => !prev)}
+                    aria-label="More export formats"
+                    aria-expanded={moreExportOpen}
+                    className="px-2 py-1.5 text-white bg-slate-900 hover:bg-slate-800 border-l border-slate-700 rounded-r-lg transition-colors"
                   >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${isAnalyzing ? 'animate-spin' : ''}`}
-                      aria-hidden="true"
-                    />
-                    <span>Re-Run AI</span>
+                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => quickUploadInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap"
-                  >
-                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Upload New File</span>
-                  </button>
-                </div>
-              </div>
-
-              {showFocusPanel && (
-                <div className="border-t border-slate-100 bg-slate-50">
-                  <form
-                    onSubmit={handleFocusSubmit}
-                    className="max-w-[1280px] mx-auto px-4 sm:px-6 py-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-3"
-                  >
-                    <label
-                      htmlFor="custom-focus-input"
-                      className="text-xs font-medium text-slate-700 shrink-0"
+                  {moreExportOpen && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 top-full mt-2 w-56 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-40"
                     >
-                      Custom Business Goal:
-                    </label>
-                    <input
-                      id="custom-focus-input"
-                      type="text"
-                      value={customFocusInput}
-                      onChange={(e) => setCustomFocusInput(e.target.value)}
-                      placeholder="e.g., Focus on predicting cancellations early or finding top revenue drivers..."
-                      className="flex-1 px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-700"
-                    />
-                    <div className="flex items-center gap-2 shrink-0">
                       <button
-                        type="submit"
-                        disabled={isAnalyzing}
-                        className="px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreExportOpen(false);
+                          window.print();
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2.5"
                       >
-                        Update AI Strategy
+                        <Download className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                        <span className="font-medium text-slate-900">Print / Save as PDF</span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => setShowFocusPanel(false)}
-                        className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap"
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreExportOpen(false);
+                          downloadMarkdownReport(profile, report);
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2.5"
                       >
-                        Cancel
+                        <FileText className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                        <span className="font-medium text-slate-900">Download Markdown (.md)</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreExportOpen(false);
+                          downloadHtmlReport(profile, report);
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2.5"
+                      >
+                        <FileCode2 className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                        <span className="font-medium text-slate-900">Download HTML Report</span>
                       </button>
                     </div>
-                  </form>
-                </div>
-              )}
-            </div>
-
-            {/* Step 2 or Step 3 Viewport */}
-            <main className="max-w-[1280px] mx-auto px-4 sm:px-6 py-8">
-              {currentStep === 2 && (
-                <div className="space-y-6">
-                  {analysisError && (
-                    <AdvisoryErrorState
-                      compact
-                      message={analysisError}
-                      onRetry={() => runGeminiAnalysis(profile, customFocusInput)}
-                    />
                   )}
-                  <DataProfileView
-                    profile={profile}
-                    isAnalyzing={isAnalyzing}
-                    hasReport={Boolean(report)}
-                    onGoToStrategy={() => setCurrentStep(3)}
-                  />
                 </div>
+              </>
+            )}
+          </div>
+        </header>
+
+        {/* Main Scrollable Viewport */}
+        <main className="flex-1 px-4 sm:px-6 py-6 sm:py-8 max-w-[1200px] w-full mx-auto no-print">
+          {parseError && profile && (
+            <div
+              role="alert"
+              className="mb-6 rounded-xl bg-red-50 border border-red-200 px-4 py-3 flex items-center justify-between gap-4 text-sm text-red-800"
+            >
+              <span>
+                <strong className="font-semibold">Upload failed: </strong>
+                {parseError}
+              </span>
+              <button
+                type="button"
+                onClick={() => setParseError(null)}
+                className="text-xs font-medium text-red-700 hover:text-red-900 whitespace-nowrap"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {activeSection === 'documents' ? (
+            <DocumentAnalyzerView />
+          ) : activeSection === 'translate' ? (
+            <LiveTranslationView />
+          ) : !profile ? (
+            <UploadWorkspace
+              onFileSelected={handleFileSelected}
+              onSampleSelected={handleSampleSelected}
+              isParsing={isParsing}
+              parseError={parseError}
+              onDismissError={() => setParseError(null)}
+            />
+          ) : (
+            <div className="space-y-6">
+              {analysisError && activeSection === 'overview' && (
+                <AdvisoryErrorState
+                  compact
+                  message={analysisError}
+                  onRetry={() => runGeminiAnalysis(profile, true)}
+                />
               )}
 
-              {currentStep === 3 &&
+              {activeSection === 'overview' && (
+                <DataProfileView
+                  profile={profile}
+                  report={report}
+                  isAnalyzing={isAnalyzing}
+                  onNavigateToCleanup={() => setActiveSection('cleanup')}
+                />
+              )}
+
+              {activeSection === 'cleanup' &&
                 (isAnalyzing ? (
-                  <AdvisoryLoadingState />
+                  <AdvisoryLoadingState sectionLabel="Data Cleanup Plan" />
                 ) : analysisError ? (
                   <AdvisoryErrorState
                     message={analysisError}
-                    onRetry={() => runGeminiAnalysis(profile, customFocusInput)}
+                    onRetry={() => runGeminiAnalysis(profile, true)}
                   />
                 ) : report ? (
-                  <AdvisoryDashboard
+                  <DataCleanupView report={report} />
+                ) : null)}
+
+              {activeSection === 'goals' &&
+                (isAnalyzing ? (
+                  <AdvisoryLoadingState sectionLabel="Goals & Variables" />
+                ) : analysisError ? (
+                  <AdvisoryErrorState
+                    message={analysisError}
+                    onRetry={() => runGeminiAnalysis(profile, true)}
+                  />
+                ) : report ? (
+                  <GoalsVariablesView
                     report={report}
-                    activeTab={activeTab}
-                    onTabChange={setActiveTab}
+                    onJumpToModels={() => setActiveSection('models')}
                   />
                 ) : null)}
-            </main>
-          </div>
 
-          <PrintableReport profile={profile} report={report} />
-        </>
-      )}
+              {activeSection === 'models' &&
+                (isAnalyzing ? (
+                  <AdvisoryLoadingState sectionLabel="ML Model Rankings" />
+                ) : analysisError ? (
+                  <AdvisoryErrorState
+                    message={analysisError}
+                    onRetry={() => runGeminiAnalysis(profile, true)}
+                  />
+                ) : report ? (
+                  <ModelRankingsView report={report} />
+                ) : null)}
 
-      <footer className="mt-auto border-t border-slate-200 bg-white no-print">
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
-          <span>AI-Powered Data Analytics Advisor</span>
-          <span>Built for business leaders and data analysts</span>
-        </div>
-      </footer>
+              {activeSection === 'impact' &&
+                (isAnalyzing ? (
+                  <AdvisoryLoadingState sectionLabel="Stats & Business Impact" />
+                ) : analysisError ? (
+                  <AdvisoryErrorState
+                    message={analysisError}
+                    onRetry={() => runGeminiAnalysis(profile, true)}
+                  />
+                ) : report ? (
+                  <StatsImpactView report={report} />
+                ) : null)}
+            </div>
+          )}
+        </main>
+
+        {profile && !isStandaloneTool && <PrintableReport profile={profile} report={report} />}
+      </div>
     </div>
   );
 }

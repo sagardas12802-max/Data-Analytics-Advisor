@@ -381,24 +381,19 @@ export function createAiPayload(
   profile: DatasetProfile,
   customFocus?: string
 ): DatasetProfilePayload {
-  const compactColumns: CompactColumnProfile[] = profile.columns.map((col) => {
-    const compact: CompactColumnProfile = {
-      name: col.name,
-      type: col.inferredType,
-      missingPct: col.missingPct,
-      uniqueCount: col.uniqueCount,
-    };
-    if (col.numericStats) {
-      compact.min = col.numericStats.min;
-      compact.max = col.numericStats.max;
-      compact.mean = col.numericStats.mean;
-      if (col.numericStats.outlierCount > 0) {
-        compact.outlierCount = col.numericStats.outlierCount;
-      }
-    } else if (col.dateStats) {
-      compact.dateRange = `${col.dateStats.minDate} to ${col.dateStats.maxDate}`;
+  const compactColumns: CompactColumnProfile[] = profile.columns.map((col) => ({
+    name: col.name,
+    type: col.inferredType,
+    missingPct: col.missingPct,
+    uniqueCount: col.uniqueCount,
+  }));
+
+  const leanSampleRows = profile.sampleRowsForAI.slice(0, 3).map((row) => {
+    const trimmed: Record<string, string> = {};
+    for (const [k, v] of Object.entries(row)) {
+      trimmed[k] = v.length > 48 ? `${v.slice(0, 45)}...` : v;
     }
-    return compact;
+    return trimmed;
   });
 
   return {
@@ -406,9 +401,8 @@ export function createAiPayload(
     totalRows: profile.totalRows,
     totalColumns: profile.totalColumns,
     duplicateRowCount: profile.duplicateRowCount,
-    dataHealthScore: profile.dataHealthScore,
     columns: compactColumns,
-    sampleRows: profile.sampleRowsForAI.slice(0, 10),
+    sampleRows: leanSampleRows,
     customFocus: customFocus?.trim() || undefined,
   };
 }

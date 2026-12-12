@@ -71,11 +71,6 @@ export interface CompactColumnProfile {
   type: InferredDataType;
   missingPct: number;
   uniqueCount: number;
-  min?: number;
-  max?: number;
-  mean?: number;
-  outlierCount?: number;
-  dateRange?: string;
 }
 
 export interface DatasetProfilePayload {
@@ -83,7 +78,6 @@ export interface DatasetProfilePayload {
   totalRows: number;
   totalColumns: number;
   duplicateRowCount: number;
-  dataHealthScore: number;
   columns: CompactColumnProfile[];
   sampleRows: Record<string, string>[];
   customFocus?: string;
@@ -109,7 +103,8 @@ export interface AnalyticalObjective {
 export interface RankedAlgorithmItem {
   rank: 1 | 2 | 3;
   algorithmName: string;
-  whyItFits: string;
+  fitLabel: string;
+  whyItFits: string[];
   pros: string;
   cons: string;
 }
@@ -140,7 +135,39 @@ export interface AdvisoryReport {
   businessImpactAndRisks: BusinessImpactAndRisks;
   generatedAt: string;
   modelUsed: string;
+  analysisDurationMs?: number;
+  fromCache?: boolean;
 }
 
-export type AppStep = 1 | 2 | 3;
-export type AdvisoryTab = 'cleanup' | 'goals' | 'models' | 'impact';
+export type WorkspaceSection =
+  | 'overview'
+  | 'cleanup'
+  | 'goals'
+  | 'models'
+  | 'impact'
+  | 'documents'
+  | 'translate';
+
+export interface DocumentExtractedItem {
+  label: string;
+  value: string;
+  context: string;
+}
+
+export interface DocumentAnalysisResult {
+  fileName: string;
+  mimeType: string;
+  documentTypeLabel: string;
+  documentOverview: string;
+  keyPoints: string[];
+  extractedData: DocumentExtractedItem[];
+  recommendedQuestions: string[];
+  analysisDurationMs: number;
+  modelUsed: string;
+}
+
+export interface DocQaMessage {
+  role: 'user' | 'assistant';
+  text: string;
+  citations?: string[];
+}
